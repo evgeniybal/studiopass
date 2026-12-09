@@ -105,7 +105,7 @@ flowchart LR
 | **Booking** | Инвентарь мест, брони, сага бронирования | **Functions, Flex** (+ Durable) | Cosmos DB `booking` | C# |
 | **Payments** | Платежи, webhook от провайдера, возвраты | **Container Apps** (ASP.NET Core) | Azure SQL `payments` | C# |
 | **FakePay** | Имитация внешнего платёжного провайдера | **Container Apps** | In-memory / Table | C# |
-| **Ticketing** | Выпуск QR-билетов, проверка на входе, live-счётчики | **Functions, Flex** | Blob `tickets`, Cosmos `attendance`, Event Hubs, SignalR | C# |
+| **Ticketing** | Выпуск QR-билетов (владелец документа `Ticket`), проверка на входе, live-счётчики | **Functions, Flex** | Blob `tickets`, Cosmos `attendance`, Event Hubs, SignalR | C# |
 | **Media** | Загрузка видео и фото, обработка, альбомы, архив | **Functions, Flex** (+ Durable) | Blob `media`, Cosmos `media` | C# |
 | **Notifications** | Telegram и email | **Functions, Flex** | Storage Queue, Table `inbox` | C# |
 | **Reports** | Ежемесячные отчёты (CSV) | **Azure Container Instances** (разовый запуск) | Blob `reports` | C# |
@@ -177,6 +177,8 @@ flowchart TB
 
 Каждый сервис — единственный владелец своих данных. Для экономии Cosmos DB — **один аккаунт** (free tier даёт один аккаунт со скидкой), но у каждого сервиса **свои контейнеры**, и сервис ходит только в них. В проде у каждого сервиса был бы свой аккаунт или хотя бы своя database с отдельными правами. Права разграничиваем через Cosmos DB RBAC: managed identity сервиса получает доступ только к своим контейнерам.
 
+**Throughput — общий на всю database.** Free tier бесплатно покрывает 1000 RU/s и 25 ГБ на аккаунт. Если дать каждому контейнеру собственный (dedicated) throughput, а это минимум 400 RU/s на контейнер, то семи контейнерам понадобится 2800 RU/s, и 1800 из них будут платными. Поэтому throughput задаём один раз на уровне database `studiopass`: **shared throughput 1000 RU/s** (в shared database может быть до 25 контейнеров), а у самих контейнеров своего throughput нет. Дополнительно на аккаунте включаем ограничение total throughput в 1000 RU/s, чтобы случайно не выйти за бесплатный объём. Цена shared throughput — «шумный сосед»: тяжёлый запрос в одном контейнере съедает RU у остальных. В проде нагруженным контейнерам дают dedicated throughput.
+
 ### Cosmos DB (API for NoSQL)
 
 | Контейнер | Владелец | Partition key | Типы документов | Почему такой ключ |
@@ -185,9 +187,9 @@ flowchart TB
 | `booking` | Booking | `/activityId` | `SeatInventory`, `Booking`, `OutboxMessage` | Всё, что меняется атомарно при записи, лежит в одной логической партиции. Это нужно для **transactional batch** |
 | `my-bookings` | Booking (read-модель) | `/userId` | `UserBookingView` | Запрос «мои брони» идёт в одну партицию. Заполняется из change feed контейнера `booking` (CQRS) |
 | `media` | Media | `/albumId` | `Album`, `MediaItem` | Альбом читается целиком |
-| `attendance` | Ticketing | `/activityId` | `CheckIn`, `AttendanceStats` | Агрегаты по активности |
+| `attendance` | Ticketing | `/activityId` | `Ticket`, `AttendanceStats` | Билеты и агрегаты по активности. QR содержит `activityId` и `ticketId`, поэтому проверка на входе — point read (1 RU) |
 | `leases` | Служебный | `/id` | Lease-документы change feed processor | Требование change feed |
-| `assistant` (бонус) | Assistant | `/studioId` | `ActivityEmbedding`, `FaqChunk` | С векторным индексом |
+| `assistant` (бонус) | Assistant | `/studioId` | `ActivityEmbedding`, `FaqChunk` | С векторным индексом (проверить в уроке 12, поддерживается ли vector index в shared-throughput database) |
 
 **Ключевой документ — `SeatInventory`:**
 
@@ -234,7 +236,7 @@ flowchart TB
 | `media` | Обработанные видео и фото, превью | Index tags `activityId`, `albumId`, `kind`. Tiering: Hot → Cool (30 дней) → Cold (90) → Archive (180) |
 | `albums` | Публичные альбомы | **Stored access policy** на контейнере, ссылки — service SAS, привязанные к политике (отзыв = удаление политики) |
 | `tickets` | PNG/PDF с QR-кодами | Пишется output binding'ом функции. Удаление через 30 дней после даты активности |
-| `receipts` | Квитанции об оплате | **Immutable storage** (time-based retention, WORM) |
+| `receipts` | Квитанции об оплате | **Immutable storage** (time-based retention, WORM). В dev — только **unlocked** policy: locked policy необратима и блокирует удаление контейнера и всего storage account до конца срока |
 | `audit` | Аудит-лог | **Append blobs**, один блоб на день |
 | `reports` | Ежемесячные CSV | Пишет ACI-контейнер |
 | `locks` | Пустые блобы для **lease** (leader election) | — |
@@ -263,12 +265,16 @@ flowchart TB
 |---|---|---|---|---|
 | `booking-commands` | Queue | **Sessions** (`SessionId = activityId`), duplicate detection 10 мин, max delivery count 5 → DLQ | BFF (через Booking API) | Booking |
 | `payment-commands` | Queue | Duplicate detection, DLQ | Booking | Payments |
-| `studiopass-events` | Topic | — | Booking, Payments, Catalog (через outbox) | Подписки ниже |
-| ↳ `booking` | Subscription | SQL-фильтр `type IN ('PaymentSucceeded','PaymentFailed','RefundApproved')` | | Booking |
-| ↳ `payments` | Subscription | `type IN ('BookingCancelled','RefundRequested')` | | Payments |
-| ↳ `ticketing` | Subscription | `type = 'BookingConfirmed'` | | Ticketing |
-| ↳ `notifications` | Subscription | Correlation filter по `subject`, **auto-forward** в отдельную очередь `notify-ingest` | | Notifications |
+| `studiopass-events` | Topic | — | Booking и Payments (outbox), Ticketing (change feed) | Подписки ниже |
+| ↳ `booking` | Subscription | SQL-фильтр `cloudEvents_type IN ('studiopass.payment.succeeded.v1', 'studiopass.payment.failed.v1', 'studiopass.payment.refunded.v1', 'studiopass.ticket.checkedin.v1')` | | Booking |
+| ↳ `payments` | Subscription | SQL-фильтр `cloudEvents_type IN ('studiopass.booking.cancelled.v1', 'studiopass.refund.requested.v1')` | | Payments |
+| ↳ `ticketing` | Subscription | Correlation filter `cloudEvents_type = 'studiopass.booking.confirmed.v1'` | | Ticketing |
+| ↳ `notifications` | Subscription | Несколько correlation-правил по `cloudEvents_type` (`booking.confirmed`, `booking.rejected`, `booking.cancelled`; правила одной подписки объединяются через OR), **auto-forward** в отдельную очередь `notify-ingest` | | Notifications |
 | ↳ `audit` | Subscription | `1=1` (все события) | | Аудит-функция → append blob |
+
+Фильтры работают по application property `cloudEvents_type`, а не по телу сообщения: тело фильтрам Service Bus недоступно (см. «Контракт сообщения» ниже). Correlation filter проверяет точное равенство и дешевле для брокера, поэтому он выбран там, где нужен один тип или несколько точных значений. SQL-фильтр нужен для `IN`, `LIKE` и выражений.
+
+**Возврат денег.** Booking решает, *нужен ли* возврат (админ одобрил, или оплата пришла после истечения брони), и публикует `RefundRequested`. Payments делает возврат в FakePay и публикует `PaymentRefunded`. Booking по этому событию переводит бронь в `Refunded`.
 
 **Отложенное сообщение (scheduled message).** При резервировании места Booking отправляет в `booking-commands` команду `ExpireHold` с `ScheduledEnqueueTime = now + 15 минут`. Если к этому моменту оплата прошла, команда ничего не делает (идемпотентно). Если нет — бронь отменяется, место освобождается. Это первый способ реализовать таймаут. Второй — durable timer в оркестраторе, их сравниваем.
 
@@ -313,6 +319,23 @@ flowchart TB
 - `traceparent` (W3C Trace Context) → сквозная трассировка через брокер.
 - Версия в `type` (`.v1`) → эволюция контрактов без поломки потребителей.
 - Схемы лежат в репозитории (`contracts/`), по ним идут контрактные тесты.
+- **Как CloudEvent лежит в сообщении Service Bus.** Используем **binary content mode** из AMQP-биндинга спецификации CloudEvents: в теле сообщения только `data`, а атрибуты (`id`, `type`, `source`, `subject`, `time`, `traceparent`) лежат в application properties с префиксом `cloudEvents_` (проверить префикс по актуальной версии биндинга). Причина практическая: фильтры подписок Service Bus видят только свойства сообщения, тело им недоступно. Поэтому фильтр пишется так: `cloudEvents_type = 'studiopass.booking.confirmed.v1'`. В Event Grid событие уходит целиком (structured mode), и фильтры Event Grid сами работают по атрибутам CloudEvents.
+
+### Правило публикации событий: никакого dual write
+
+Доменное событие публикуется **только** из outbox или из change feed, а не «сразу после записи в БД». Иначе при падении процесса между записью и отправкой событие теряется (NFR-2). Как это обеспечивает каждый сервис:
+
+| Сервис | Источник событий | Как |
+|---|---|---|
+| Catalog | Change feed контейнера `activities` | Функция с Cosmos DB trigger читает изменения и публикует `ActivityPublished` / `ActivityUpdated` в Event Grid. Отдельный outbox-документ не нужен: изменённый документ сам и есть событие |
+| Booking | Документы `OutboxMessage` и change feed контейнера `booking` | Transactional batch атомарно пишет бронь и `OutboxMessage`, relay из change feed отправляет их в Service Bus |
+| Payments | Таблица `Outbox` в Azure SQL | Одна SQL-транзакция; поллинг-relay в `BackgroundService` (опционально — SQL trigger) |
+| Ticketing | Change feed контейнера `attendance` | Переход `Ticket` в `CheckedIn` → событие `TicketCheckedIn` в Service Bus |
+| Media | Durable-оркестратор `ProcessUpload` | `MediaReady` отправляет activity оркестратора; Durable Functions гарантирует, что activity выполнится (at-least-once) |
+
+Change feed в режиме latest version отдаёт только последнюю версию документа и не видит удалений. Для «сигналов» вроде `ActivityUpdated` этого достаточно, а удаление активности — это флаг `isDeleted`, а не физическое удаление. Тип события Catalog определяет по полю `revision` (1 → `ActivityPublished`, больше → `ActivityUpdated`). `id` события детерминированный, `{activityId}:{revision}`, чтобы потребитель мог отбросить дубликат.
+
+Одно исключение сделано сознательно: сканы с входа уходят в Event Hubs через output binding сразу. Это телеметрия для дашборда, и потеря единичного скана допустима. Источник правды о проходе — документ `Ticket`.
 
 ---
 
@@ -388,7 +411,7 @@ stateDiagram-v2
     Confirmed --> RefundPending: ученик просит возврат
     RefundPending --> Refunded: админ одобрил
     RefundPending --> Confirmed: админ отклонил
-    Confirmed --> CheckedIn: скан на входе
+    Confirmed --> CheckedIn: TicketCheckedIn (от Ticketing)
     Rejected --> [*]
     Cancelled --> [*]
     Refunded --> [*]
@@ -477,15 +500,19 @@ sequenceDiagram
 flowchart LR
     scan["Cardputer / PWA<br/>сканирует QR"] -->|"POST /door/checkin"| apim["APIM<br/>(subscription key устройства)"]
     apim --> chk["Ticketing: CheckIn<br/>HTTP trigger"]
-    chk -->|"патч Booking<br/>(ETag: защита от двойного прохода)"| cos[("Cosmos")]
+    chk -->|"патч Ticket: Issued → CheckedIn<br/>(ETag: защита от двойного прохода)"| tkt[("Cosmos attendance<br/>Ticket")]
+    tkt -->|"change feed"| pub["Ticketing: Publish"]
+    pub -->|"TicketCheckedIn"| sbt[["Service Bus<br/>studiopass-events"]]
+    sbt --> bk["Booking:<br/>Booking = CheckedIn"]
     chk -->|"output binding"| eh[["Event Hubs<br/>door-scans<br/>4 партиции"]]
     gen["Генератор нагрузки<br/>(кликстрим)"] --> eh
     eh -->|"consumer group: stats"| agg["Ticketing: Aggregate<br/>Event Hubs trigger"]
     eh -->|"Capture"| cap[("Blob door-capture<br/>Avro")]
-    agg --> att[("Cosmos attendance")]
+    agg --> att[("Cosmos attendance<br/>AttendanceStats")]
     agg -->|"SignalR output"| dash["Дашборд админа"]
 ```
 
+- **Проверка билета** — point read документа `Ticket` по `activityId` и `ticketId` из QR, затем условный patch `Issued → CheckedIn` с `IfMatchEtag`. Если два сканера одновременно прочитали билет в статусе `Issued`, patch пройдёт только у одного, второй получит `412 Precondition Failed`. Повторный скан позже просто видит `CheckedIn`. Бронь в `CheckedIn` Booking переводит сам, по событию `TicketCheckedIn`: Ticketing в контейнер `booking` не ходит.
 - **Партиционирование** Event Hubs: ключ партиции — `activityId`, порядок событий по активности сохраняется.
 - **Consumer groups**: `stats` (агрегаты), `$Default` (отладка). Объясняем checkpointing.
 - **Capture** складывает сырые данные в Blob — пригодится для аналитики.
@@ -538,13 +565,22 @@ sequenceDiagram
 | Политика | Где | Зачем |
 |---|---|---|
 | `validate-jwt` | Все защищённые операции | Проверка токена Entra ID / External ID на шлюзе |
-| `rate-limit-by-key` (по `sub` из токена) | `POST /bookings` | Защита от ботов в «час Х» |
-| `cache-lookup` / `cache-store` | `GET /activities` | Кэш на шлюзе (сравнить с Redis) |
+| `rate-limit-by-key` (по `sub` из токена) | `POST /bookings` | Защита от ботов в «час Х». **Нет в тире Consumption**, см. ниже |
+| `cache-lookup` / `cache-store` | `GET /activities` | Кэш на шлюзе (сравнить с Redis). **В Consumption нет встроенного кэша**, только внешний Redis-совместимый (`caching-type="external"`) |
 | `set-header`, `rewrite-uri` | Все | Маршрутизация на разные бэкенды |
 | `mock-response` | `/assistant/*` до урока 12 | API-first: фронт работает раньше бэкенда |
 | Versions `v1` / `v2`, revisions | Catalog | Эволюция API без поломки клиентов |
 | Products: `public`, `dancers`, `devices`, `partners` | — | Разные лимиты и ключи подписки |
 | `retry`, backend circuit breaker | Payments | Отказоустойчивость |
+
+**Ограничения тира Consumption и решение.** Consumption стоит почти ноль и масштабируется до нуля, поэтому он — основной инстанс, который живёт всё время. Но в нём нет политик `rate-limit-by-key` и `quota-by-key` и нет встроенного кэша (проверено по Microsoft Learn, декабрь 2026). Доступны `rate-limit` и `quota` по подписке и внешний кэш. Варианты для урока 9:
+
+| Вариант | Что показываем | Цена |
+|---|---|---|
+| **A.** Только Consumption | `rate-limit` по ключу подписки (продукт `devices`), внешний кэш на Azure Managed Redis из урока 5; `rate-limit-by-key` — только теорией | ~0 + Redis на время урока |
+| **B.** Consumption + временный второй инстанс Developer или Basic v2 | Всё из A, плюс `rate-limit-by-key` по `sub` и встроенный кэш на живом шлюзе | Почасовая оплата второго инстанса (проверить в Pricing Calculator). Developer разворачивается долго, Basic v2 быстрее (проверить) |
+
+Решение принимаем перед уроком 9.
 
 ---
 
@@ -565,17 +601,19 @@ sequenceDiagram
 
 | Identity | Роль | Scope |
 |---|---|---|
-| `id-catalog` | Cosmos DB Built-in Data Contributor | контейнер `activities` |
-| `id-booking` | Cosmos DB Built-in Data Contributor; Azure Service Bus Data Sender/Receiver | контейнеры `booking`, `my-bookings`; очереди и топик |
+| `id-catalog` | Cosmos DB Built-in Data Contributor; EventGrid Data Sender | контейнеры `activities`, `leases`; топик `egt-studiopass` |
+| `id-booking` | Cosmos DB Built-in Data Contributor; Azure Service Bus Data Sender/Receiver | контейнеры `booking`, `my-bookings`, `leases`; очереди и топик |
 | `id-payments` | Service Bus Data Sender/Receiver; SQL (Entra-пользователь в БД) | `payment-commands`, топик; БД `payments` |
-| `id-media` | Storage Blob Data Contributor; **Storage Blob Delegator** | аккаунт `stmedia` (для user delegation SAS) |
-| `id-ticketing` | Storage Blob Data Contributor; Event Hubs Data Sender/Receiver; SignalR App Server | `tickets`; `door-scans`; SignalR |
-| `id-notify` | Storage Queue Data Message Processor; Storage Table Data Contributor; Key Vault Secrets User | очередь, таблица, секрет `telegram-bot-token` |
-| `id-github` (федеративная, OIDC) | Contributor + User Access Administrator (с условием) | resource group | 
+| `id-media` | Storage Blob Data Contributor; **Storage Blob Delegator**; Cosmos DB Built-in Data Contributor; EventGrid Data Sender | аккаунт `stmedia` (для user delegation SAS); контейнер `media`; топик `egt-studiopass` |
+| `id-ticketing` | Storage Blob Data Contributor; Cosmos DB Built-in Data Contributor; Azure Service Bus Data Sender/Receiver; Azure Event Hubs Data Sender/Receiver; SignalR App Server | `tickets`; контейнеры `attendance`, `leases`; подписка `ticketing` и топик; `door-scans`; SignalR |
+| `id-notify` | Azure Service Bus Data Receiver; Storage Queue Data Message Sender и Message Processor; Storage Table Data Contributor; Key Vault Secrets User | очередь `notify-ingest`; очередь `notifications`; таблица; секрет `telegram-bot-token` |
+| `id-github` (федеративная, OIDC) | Contributor + User Access Administrator (с условием) | resource group |
+
+Таблица — минимальный набор, а не исчерпывающий. Точные имена ролей проверяем по Microsoft Learn, когда пишем Bicep каждого урока.
 
 ### Секреты и конфигурация
 
-- **Key Vault**: `telegram-bot-token`, `fakepay-hmac`, ключи FakePay. RBAC-модель доступа, не access policies.
+- **Key Vault**: `telegram-bot-token`, `fakepay-hmac`, ключи FakePay. RBAC-модель доступа, не access policies. В dev: soft delete с минимальным retention (7 дней), **purge protection выключена**. Purge protection нельзя выключить после включения, и пока она включена, удалённый vault нельзя очистить: `azd down --purge` не сработает, а имя vault (оно глобально уникально) будет занято до конца retention. В проде purge protection обязательна.
 - **Key Vault references** в App Service и Functions: `@Microsoft.KeyVault(SecretUri=...)`.
 - **App Configuration**: настройки (`Booking:HoldMinutes=15`), **feature flags** (`Booking.SagaMode`, `Web.NewCheckoutPage`), dynamic refresh через sentinel-ключ. Ссылки из App Configuration на секреты Key Vault.
 - **Ротация**: сценарий E.
@@ -650,7 +688,7 @@ studiopass/
 | Ресурс | Тир | Ориентир |
 |---|---|---|
 | Functions ×6 | Flex Consumption | Близко к 0 при учебной нагрузке |
-| Cosmos DB | Free tier (1000 RU/s, 25 ГБ) | 0 |
+| Cosmos DB | Free tier: shared throughput 1000 RU/s на database, 25 ГБ | 0, если не выйти за 1000 RU/s |
 | Azure SQL | Free offer (serverless) | 0 |
 | Storage | Standard LRS | Копейки |
 | Service Bus | **Standard** (нужен для топиков) | ~10 €/мес |
@@ -679,7 +717,7 @@ studiopass/
 | Queue Storage | Отправка в Telegram, poison queue | 5 | 204 |
 | Event Grid | Инвалидация кэша, создание инвентаря, ротация секрета | 5, 6, 9 | оба |
 | Service Bus (вкл. sessions) | Команды саги, подписки топика, DLQ | 6, 7 | оба |
-| Cosmos DB (change feed) | Outbox relay, read-модели | 6 | оба |
+| Cosmos DB (change feed) | Публикация событий Catalog, outbox relay, read-модели, `TicketCheckedIn` | 5, 6, 10 | оба |
 | Event Hubs | Агрегаты посещаемости | 10 | 204 |
 | Durable (orchestration, activity, entity) | Обработка медиа, сага, возвраты, счётчик мест | 4, 8 | оба |
 | Azure SQL | Альтернативный outbox Payments (опционально) | 7 | — |

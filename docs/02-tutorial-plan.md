@@ -83,7 +83,7 @@ flowchart LR
 
 - **App Service**: планы и тиры (Free, Basic, Standard, Premium), Linux vs Windows, app settings, connection strings, **Key Vault references**, диагностические логи, Kudu.
 - **Managed Identity**: system-assigned vs user-assigned, `DefaultAzureCredential` и цепочка источников учётных данных.
-- **Key Vault**: секреты, ключи, сертификаты; RBAC vs access policies; soft delete и purge protection.
+- **Key Vault**: секреты, ключи, сертификаты; RBAC vs access policies; soft delete и purge protection (в dev purge protection **не включаем**: это необратимо и ломает `azd down --purge`).
 - **App Configuration**: ключи, labels, ссылки на Key Vault.
 - **Application Insights** через OpenTelemetry.
 - **Bicep / ARM / `azd`**.
@@ -106,7 +106,7 @@ flowchart LR
 
 - Function app `Catalog` (Flex Consumption, .NET 10 isolated).
 - HTTP-функции: `GET /activities`, `GET /activities/{id}`, `POST /activities`.
-- Cosmos DB аккаунт (free tier), database `studiopass`, контейнер `activities` (`/studioId`).
+- Cosmos DB аккаунт (free tier, ограничение total throughput 1000 RU/s), database `studiopass` с **shared throughput 1000 RU/s**, контейнер `activities` (`/studioId`) без собственного throughput.
 - Одна и та же операция сделана двумя способами: через **input binding** Cosmos DB и через **Cosmos SDK** (`CosmosClient`). Сравниваем.
 - Сидирование тестовых данных: 30 активностей на 2 месяца.
 - Своя indexing policy и замер RU до и после.
@@ -116,7 +116,7 @@ flowchart LR
 - **Azure Functions**: модель триггеров и bindings; `function.json` vs атрибуты; **isolated worker vs in-process** (почему in-process убрали); `host.json`; `local.settings.json`; middleware в isolated worker; DI.
 - **Hosting plans**: Consumption, **Flex Consumption**, Premium, Dedicated, Container Apps. Холодный старт, always ready instances, per-function scaling, ограничения Flex (нет slots, blob trigger только через Event Grid).
 - **HTTP trigger**: уровни авторизации (`anonymous`, `function`, `admin`), маршруты.
-- **Cosmos DB**: модель ресурсов (account → database → container → item); **partition key** и логические/физические партиции; **RU**; provisioned, autoscale, serverless; **5 уровней консистентности**; indexing policy; SDK: `ReadItemAsync` vs query, point read = 1 RU.
+- **Cosmos DB**: модель ресурсов (account → database → container → item); **partition key** и логические/физические партиции; **RU**; provisioned (dedicated на контейнер vs shared на database), autoscale, serverless; **5 уровней консистентности**; indexing policy; SDK: `ReadItemAsync` vs query, point read = 1 RU.
 
 **Готово, когда:** админ через Swagger/HTTP-файл создаёт активность, гость получает афишу с фильтром; в Application Insights видна зависимость Cosmos с RU.
 
@@ -126,6 +126,7 @@ flowchart LR
 - Как выбрать partition key? Что такое hot partition?
 - Назови уровни консистентности Cosmos DB и их компромиссы.
 - Сколько RU стоит point read и почему query дороже?
+- Dedicated или shared throughput — когда что? Что такое «шумный сосед»?
 
 ---
 
@@ -170,13 +171,13 @@ flowchart LR
 **Что строим:**
 
 - **Durable Functions** в Media: оркестратор `ProcessUpload` (fan-out/fan-in: метаданные, превью, теги параллельно) вместо одной функции из урока 3.
-- **Lifecycle policy** (Bicep): Hot → Cool (30 дней) → Cold (90) → Archive (180); удаление `uploads` через 7 дней. Для проверки — короткие сроки в dev.
-- **Rehydration**: `GET /media/{id}` на архивном файле запускает восстановление; оркестратор-**monitor** проверяет статус (или ждёт `BlobTierChanged` через Event Grid) и шлёт уведомление.
+- **Lifecycle policy** (Bicep): Hot → Cool (30 дней) → Cold (90) → Archive (180); удаление `uploads` через 7 дней. В dev — короткие сроки (0–1 день), но политика выполняется **раз в сутки** и начинает действовать в течение 24 часов после создания или изменения. Поэтому сначала меняем тиры вручную (`SetAccessTier`), а срабатывание политики проверяем на следующий день.
+- **Rehydration**: `GET /media/{id}` на архивном файле запускает восстановление; оркестратор-**monitor** проверяет статус (или ждёт `BlobTierChanged` через Event Grid) и шлёт уведомление. В уроке используем **High priority**: для блобов меньше 10 ГБ это обычно меньше часа, но дороже. Standard priority (до 15 часов) — в теории и в проде.
 - **Альбомы**: контейнер `albums`, **stored access policy**, service SAS на её основе, отзыв ссылки.
 - **Versioning**, **soft delete**, **snapshots**: откат заменённой афиши, восстановление удалённого фото.
 - **Append blob**: функция-аудит пишет события дня в `audit/2026-12-20.log`.
 - **Lease**: демонстрация блокировки блоба (пригодится для leader election в уроке 10).
-- **Immutable storage**: контейнер `receipts` с time-based retention.
+- **Immutable storage**: контейнер `receipts` с time-based retention, только **unlocked** policy. Команду lock разбираем, но не выполняем: locked policy необратима и не даст удалить storage account до конца срока.
 - **Page blob**: маленькое демо через SDK (запись страницами по 512 байт) и объяснение, почему в приложении ему нет места.
 
 **Темы Azure:**
@@ -187,7 +188,7 @@ flowchart LR
 - **Защита данных**: versioning, snapshots, soft delete, point-in-time restore, immutable storage (time-based retention, legal hold).
 - **Leases**: эксклюзивная запись и блокировка удаления.
 
-**Готово, когда:** файл, созданный «давно» (через короткие сроки в dev), уехал в Archive; ученик запросил его, получил уведомление после восстановления; ссылка на альбом работает и перестаёт работать после отзыва.
+**Готово, когда:** файл уехал в Archive по lifecycle policy (проверяем на второй вечер); ученик запросил архивный файл и получил уведомление после восстановления; ссылка на альбом работает и перестаёт работать после отзыва. Урок рассчитан на **два вечера**: lifecycle policy нельзя ускорить.
 
 **Вопросы с собеседований:**
 - Что такое Durable Functions и почему оркестратор должен быть детерминированным?
@@ -204,7 +205,7 @@ flowchart LR
 
 **Что строим:**
 
-- **Event Grid custom topic** `egt-studiopass` (схема CloudEvents): Catalog публикует `ActivityPublished` и `ActivityUpdated` через **Event Grid output binding**.
+- **Event Grid custom topic** `egt-studiopass` (схема CloudEvents): Catalog публикует `ActivityPublished` и `ActivityUpdated` через **Event Grid output binding**. Сначала наивно, из HTTP-функции сразу после записи в Cosmos, и показываем **dual write**: убиваем процесс между записью и отправкой, и событие потеряно. Потом правильно: публикует функция с **Cosmos DB trigger (change feed)** на контейнере `activities`. Тип события определяется по полю `revision`, `id` события — `{activityId}:{revision}`.
 - **Azure Managed Redis**: cache-aside для `GET /activities` и `GET /activities/{id}`, TTL, **инвалидация** по `ActivityUpdated` (Event Grid trigger в Catalog). Сравнение с кэшем в APIM (урок 9).
 - Function app `Notifications`:
   - **Storage Queue trigger** `notifications` → отправка в Telegram;
@@ -221,6 +222,7 @@ flowchart LR
 - **Storage Queues**: размеры сообщений, visibility timeout, dequeue count, poison messages, сравнение с Service Bus.
 - **Table Storage**: PartitionKey/RowKey, когда хватает Table вместо Cosmos.
 - **Timer trigger**: CRON-выражения (6 полей), `RunOnStartup`, singleton.
+- **Cosmos DB change feed** (первое знакомство): trigger, lease container, доставка at-least-once и почему потребитель должен быть идемпотентным.
 - **Кэширование**: cache-aside, TTL, инвалидация, stampede; **Azure Managed Redis** vs Azure Cache for Redis (которую выводят из эксплуатации).
 
 **Готово, когда:** админ поменял время вечеринки → кэш сброшен → в афише новое время; накануне занятия в Telegram пришло напоминание; повторное сообщение из очереди не даёт второго уведомления.
@@ -231,6 +233,7 @@ flowchart LR
 - Что такое poison message и как его обрабатывать?
 - Как реализовать cache-aside и как инвалидировать кэш в распределённой системе?
 - Как сделать обработчик сообщений идемпотентным?
+- Что такое dual write и почему «записал в БД, потом отправил событие» теряет события?
 
 ---
 
@@ -240,7 +243,8 @@ flowchart LR
 
 **Что строим:**
 
-- Service Bus namespace (**Standard**): очередь `booking-commands` (**sessions**, duplicate detection, DLQ), топик `studiopass-events` с подписками и **SQL-фильтрами**.
+- Service Bus namespace (**Standard**): очередь `booking-commands` (**sessions**, duplicate detection, DLQ), топик `studiopass-events` с подписками, **SQL- и correlation-фильтрами** по application property `cloudEvents_type`.
+- В `Contracts`: отправка CloudEvents в Service Bus в **binary content mode** (атрибуты в application properties, в теле только `data`), потому что фильтры подписок не видят тело сообщения.
 - Function app `Booking`:
   - `POST /bookings` → команда `ReserveSeat` в очередь → ответ **`202 Accepted`** + URL статуса (**async request-reply**);
   - **Service Bus trigger** (session-enabled) обрабатывает команду: **transactional batch** в Cosmos (`SeatInventory` + `Booking` + `OutboxMessage`) с проверкой **ETag**;
@@ -248,7 +252,7 @@ flowchart LR
   - **scheduled message** `ExpireHold` через 15 минут;
   - вторая функция на change feed строит read-модель `my-bookings` (`/userId`) — **CQRS**;
   - обработчик **DLQ**;
-  - Event Grid trigger на `ActivityPublished` создаёт `SeatInventory`.
+  - Event Grid trigger на `ActivityPublished` создаёт `SeatInventory`. Идемпотентно: на повторное событие создание документа с тем же `id` получает `409 Conflict`, и ничего не ломается.
 - В SPA: кнопка «Записаться», статус брони, «Мои записи».
 - Нагрузочный тест «час Х»: 300 параллельных записей на 100 мест → ровно 100 успешных.
 
@@ -287,7 +291,7 @@ flowchart LR
 - **Dockerfile** (multi-stage), сборка через **ACR Tasks** (`az acr build`), **Container Apps** environment, приложения Payments и FakePay.
 - **KEDA**: Payments масштабируется по длине очереди `payment-commands` (scale rule azure-servicebus), scale to zero.
 - **Revisions**: деплой v2 Payments, **traffic split** 80/20, откат.
-- **Ticketing** (Functions): подписка `ticketing` → генерация QR → **Blob output binding**; **SignalR output binding** — live-счётчик мест; `negotiate`.
+- **Ticketing** (Functions): подписка `ticketing` → документ `Ticket` (`Issued`) в Cosmos `attendance` и генерация QR (в QR — `activityId` и `ticketId`) → **Blob output binding**; **SignalR output binding** — live-счётчик мест; `negotiate`.
 - Сага замыкается целиком (сценарий A из части 2), включая все компенсации.
 
 **Темы Azure:**
@@ -346,11 +350,11 @@ flowchart LR
 - **Entra ID (workforce)**: app registrations для SPA, BFF и API; **app roles** `Studio.Admin`, `Studio.Teacher`, `Studio.Door`; MSAL React в SPA; Microsoft.Identity.Web в BFF; **on-behalf-of** из BFF в Catalog; **Microsoft Graph**: профиль и фото сотрудника.
 - **Entra External ID**: external tenant, user flow регистрации и входа, кастомный атрибут «уровень».
 - Сравнение с **App Service Easy Auth** (включить на staging-слоте).
-- **API Management** (Consumption): импорт API (OpenAPI), политики `validate-jwt`, `rate-limit-by-key`, `cache-lookup/store`, `mock-response`, `set-header`; products и subscription keys (для устройств на входе); versions и revisions; backend для Payments с circuit breaker.
+- **API Management** (Consumption): импорт API (OpenAPI), политики `validate-jwt`, `rate-limit` и `quota` по подписке, `cache-lookup/store` с внешним кэшем, `mock-response`, `set-header`; products и subscription keys (для устройств на входе); versions и revisions; backend для Payments с circuit breaker. В Consumption нет `rate-limit-by-key` и встроенного кэша. Как их показать, решаем перед уроком (варианты A/B в разделе 2.8 архитектуры).
 - **Ротация секрета**: Key Vault `SecretNearExpiry` → Event Grid → функция ротации HMAC-ключа FakePay (сценарий E).
 - **Deployment slots**: BFF на S1, деплой в `staging`, smoke-тест, **swap**, sticky settings; объяснение, почему на Flex слотов нет.
 
-**Темы Azure:** Microsoft identity platform (OAuth 2.0, OIDC, токены, scopes vs roles, delegated vs application permissions, consent), MSAL, OBO, Graph, Entra External ID, Easy Auth, **API Management** (компоненты, политики и их области, products, subscriptions, versions/revisions, тиры), Key Vault rotation, App Service **slots** и autoscale.
+**Темы Azure:** Microsoft identity platform (OAuth 2.0, OIDC, токены, scopes vs roles, delegated vs application permissions, consent), MSAL, OBO, Graph, Entra External ID, Easy Auth, **API Management** (компоненты, политики и их области, products, subscriptions, versions/revisions, тиры и доступные в них политики), Key Vault rotation, App Service **slots** и autoscale.
 
 **Готово, когда:** без токена API отвечают 401; ученик не может вызвать админские операции (403); устройство на входе работает по subscription key; бот в «час Х» упирается в rate limit; секрет ротируется без даунтайма.
 
@@ -359,6 +363,7 @@ flowchart LR
 - Scopes vs app roles. Delegated vs application permissions.
 - Что такое on-behalf-of flow и когда он нужен?
 - Зачем нужен API Management? Назови 5 полезных политик.
+- Какие политики недоступны в тире Consumption и как обойтись без них?
 - Как сделать zero-downtime деплой на App Service? А на Flex Consumption?
 - Как ротировать секреты без простоя?
 
@@ -371,7 +376,7 @@ flowchart LR
 **Что строим:**
 
 - **Event Hubs** (Standard, 4 партиции, consumer groups `stats` и `$Default`), **Capture** в Blob.
-- `POST /door/checkin` (Ticketing): проверка билета, защита от двойного прохода (ETag), **Event Hubs output binding**.
+- `POST /door/checkin` (Ticketing): point read документа `Ticket` по `activityId` и `ticketId` из QR, переход `Issued → CheckedIn` условным patch (ETag защищает от двойного прохода), скан уходит в **Event Hubs output binding**. Booking узнаёт о проходе из события `TicketCheckedIn`, которое Ticketing публикует из change feed контейнера `attendance`.
 - **Event Hubs trigger** (batch): агрегаты посещаемости → Cosmos `attendance` → SignalR → дашборд.
 - **Генератор нагрузки**: консольное приложение шлёт тысячи событий кликстрима (`EventHubProducerClient`, batching, partition key).
 - **Сканер**: PWA на телефоне (камера + QR). Опционально — Cardputer/ESP32 (HTTP или **MQTT → Event Grid namespace**).
