@@ -7,7 +7,7 @@
 1. **После каждого урока всё задеплоено в Azure и работает.** Никаких «доделаем потом». Если остановиться после любого урока, у тебя есть живая система и готовые истории для собеседования.
 2. **Каждый урок начинается с бизнес-задачи**, а не с технологии. Сначала «школе нужно X», потом «для этого в Azure есть Y, вот почему именно он».
 3. **Каждый урок заканчивается вопросами с собеседований** по его темам. На них надо ответить своими словами, опираясь на то, что сделал руками.
-4. **Сначала понять, потом автоматизировать.** Новый ресурс сначала смотрим в портале или через Azure CLI, потом описываем в Terraform.
+4. **Сначала понять, потом автоматизировать.** Новый ресурс сначала смотрим в портале или через Azure CLI, потом описываем в Bicep.
 5. **Дорогие ресурсы живут только на время урока.** В конце урока есть раздел «Уборка».
 
 Темы классического AZ-204 — уроки 1–11. Темы нового AI-200 — урок 12. Урок 13 — подведение итогов.
@@ -53,19 +53,17 @@ flowchart LR
 
 - Подписка Azure, resource group `rg-studiopass-dev`, **budget alert** (например, 30 € с уведомлениями на 50%, 80%, 100%).
 - Регистрация resource providers (`Microsoft.App`, `Microsoft.DocumentDB`, `Microsoft.ServiceBus`, `Microsoft.EventGrid` и другие).
-- Инструменты: .NET 10 SDK, Azure CLI, Azure Developer CLI (`azd`), Azure Functions Core Tools v4, Docker Desktop, **Terraform** (1.x) + расширение HashiCorp Terraform, Bicep CLI (только для сравнения в уроке 1), Node.js LTS, .NET Aspire workload/templates, Python 3.12 (для урока 12), VS Code или Rider с расширениями Azure.
+- Инструменты: .NET 10 SDK, Azure CLI, Azure Developer CLI (`azd`), Azure Functions Core Tools v4, Docker Desktop, Bicep, Node.js LTS, .NET Aspire workload/templates, Python 3.12 (для урока 12), VS Code или Rider с расширениями Azure.
 - GitHub-репозиторий `studiopass`, `CLAUDE.md` и эта спецификация в `docs/`.
-- **Bootstrap Terraform state**: через Azure CLI создаём resource group `rg-studiopass-tfstate`, Storage Account (без shared key access, versioning и soft delete включены) и контейнер `tfstate`; себе — роль Storage Blob Data Contributor. Проверяем пустым конфигом с backend `azurerm` и `use_azuread_auth = true`: `terraform init` проходит.
 - Telegram-бот через BotFather (токен понадобится в уроке 5).
 
-**Темы:** подписки, resource groups, resource providers, Cost Management, регионы (проверить, где есть Flex Consumption: `az functionapp list-flexconsumption-locations`). Terraform state: зачем он нужен, remote backend, блокировка через blob lease, почему state — секретный артефакт и почему его хранилище создаётся вне Terraform.
+**Темы:** подписки, resource groups, resource providers, Cost Management, регионы (проверить, где есть Flex Consumption).
 
-**Готово, когда:** `az account show`, `azd version`, `func --version`, `dotnet --version`, `terraform version` работают; бюджет настроен; `terraform init` с remote backend проходит; репозиторий создан.
+**Готово, когда:** `az account show`, `azd version`, `func --version`, `dotnet --version` работают; бюджет настроен; репозиторий создан.
 
 **Вопросы с собеседований:**
 - Чем отличаются subscription, resource group и management group?
 - Как контролировать расходы в Azure?
-- Что такое Terraform state, где его хранить в команде и что будет, если два человека запустят `apply` одновременно?
 
 ---
 
@@ -76,9 +74,8 @@ flowchart LR
 **Что строим:**
 
 - Solution: `AppHost` (Aspire), `ServiceDefaults` (OpenTelemetry, health checks, resilience), `Web` (ASP.NET Core BFF, отдаёт заглушку SPA).
-- Terraform: Log Analytics, Application Insights, Key Vault, App Configuration, user-assigned managed identity, App Service Plan (B1) + Web App. Структура `infra/` (root + `modules/`), `providers.tf` с зафиксированными версиями, remote backend.
-- Тот же модуль Log Analytics + Application Insights на **Bicep** (`infra/bicep-compare/`) — только для сравнения: `bicep build` → ARM JSON, `what-if` против `terraform plan`. В Azure его не деплоим.
-- `azure.yaml` для `azd` с `infra.provider: terraform`, первый `azd up`.
+- Bicep: Log Analytics, Application Insights, Key Vault, App Configuration, user-assigned managed identity, App Service Plan (B1) + Web App.
+- `azure.yaml` для `azd`, первый `azd up`.
 - GitHub Actions: федеративные учётные данные (OIDC), workflow build → deploy.
 - В Web: чтение настройки из App Configuration и секрета из Key Vault через managed identity (`DefaultAzureCredential`). Страница показывает «настройка прочитана» и не показывает сам секрет.
 
@@ -86,12 +83,10 @@ flowchart LR
 
 - **App Service**: планы и тиры (Free, Basic, Standard, Premium), Linux vs Windows, app settings, connection strings, **Key Vault references**, диагностические логи, Kudu.
 - **Managed Identity**: system-assigned vs user-assigned, `DefaultAzureCredential` и цепочка источников учётных данных.
-- **Key Vault**: секреты, ключи, сертификаты; RBAC vs access policies; soft delete и purge protection (в dev purge protection **не включаем**: это необратимо и ломает `azd down --purge`; в провайдере `azurerm` — `purge_soft_delete_on_destroy = true`).
+- **Key Vault**: секреты, ключи, сертификаты; RBAC vs access policies; soft delete и purge protection (в dev purge protection **не включаем**: это необратимо и ломает `azd down --purge`).
 - **App Configuration**: ключи, labels, ссылки на Key Vault.
 - **Application Insights** через OpenTelemetry.
-- **Terraform**: провайдеры `azurerm` и `azapi`, state и remote backend, `plan`/`apply`/`destroy`, модули, `count`/`for_each` для флагов, `import`, drift, `lifecycle` (`prevent_destroy`, `ignore_changes`), аутентификация провайдера через Azure CLI локально и OIDC в CI.
-- **Bicep / ARM** (обзорно, для AZ-204): синтаксис, `what-if`, deployment scopes, чем ARM-деплой отличается от Terraform (нет state — истина в Azure Resource Manager).
-- **`azd`** с Terraform: что он делает поверх `terraform` (окружения, переменные, деплой кода сервисов).
+- **Bicep / ARM / `azd`**.
 
 **Готово, когда:** push в `main` → через несколько минут страница обновилась в Azure; в коде и в GitHub нет ни одного секрета; в Application Insights видны запросы.
 
@@ -100,8 +95,6 @@ flowchart LR
 - System-assigned или user-assigned managed identity — когда какую?
 - Что такое Key Vault reference и когда приложение подхватывает новую версию секрета?
 - Как настроить CI/CD в Azure без хранения секретов в GitHub?
-- Terraform или Bicep: в чём разница в модели (state vs ARM как источник истины) и когда что выбрать?
-- Что делать, если ресурс изменили руками в портале (drift)?
 
 ---
 
@@ -178,7 +171,7 @@ flowchart LR
 **Что строим:**
 
 - **Durable Functions** в Media: оркестратор `ProcessUpload` (fan-out/fan-in: метаданные, превью, теги параллельно) вместо одной функции из урока 3.
-- **Lifecycle policy** (Terraform, `azurerm_storage_management_policy`): Hot → Cool (30 дней) → Cold (90) → Archive (180); удаление `uploads` через 7 дней. В dev — короткие сроки (0–1 день), но политика выполняется **раз в сутки** и начинает действовать в течение 24 часов после создания или изменения. Поэтому сначала меняем тиры вручную (`SetAccessTier`), а срабатывание политики проверяем на следующий день.
+- **Lifecycle policy** (Bicep): Hot → Cool (30 дней) → Cold (90) → Archive (180); удаление `uploads` через 7 дней. В dev — короткие сроки (0–1 день), но политика выполняется **раз в сутки** и начинает действовать в течение 24 часов после создания или изменения. Поэтому сначала меняем тиры вручную (`SetAccessTier`), а срабатывание политики проверяем на следующий день.
 - **Rehydration**: `GET /media/{id}` на архивном файле запускает восстановление; оркестратор-**monitor** проверяет статус (или ждёт `BlobTierChanged` через Event Grid) и шлёт уведомление. В уроке используем **High priority**: для блобов меньше 10 ГБ это обычно меньше часа, но дороже. Standard priority (до 15 часов) — в теории и в проде.
 - **Альбомы**: контейнер `albums`, **stored access policy**, service SAS на её основе, отзыв ссылки.
 - **Versioning**, **soft delete**, **snapshots**: откат заменённой афиши, восстановление удалённого фото.
@@ -465,7 +458,7 @@ flowchart LR
 - **ADR** (Architecture Decision Records) по ключевым решениям: брокеры, outbox, сага, хостинг, партиционирование.
 - **Шпаргалка «вопрос → мой ответ → где в коде»** по всем урокам.
 - Mock-интервью с Claude по всем темам.
-- Решение: какие ресурсы оставить работать (для демо), какие удалить. `azd down` для всего остального; в конце — удалить и `rg-studiopass-tfstate`.
+- Решение: какие ресурсы оставить работать (для демо), какие удалить. `azd down` для всего остального.
 
 **Готово, когда:** проект можно показать за 10 минут на собеседовании, и на любой вопрос из уроков есть ответ «я это делал, вот так и вот почему».
 
@@ -475,7 +468,7 @@ flowchart LR
 
 **Идея.** Развернуть ту же систему вторым способом: `azd` указывает на `AppHost`, генерирует Bicep по модели Aspire (`azd infra synth`) и выкатывает сервисы в Container Apps. Делаем в ветке `experiment/aspire-aca`, в `main` не сливаем.
 
-**Зачем.** Сравнить на своём коде два подхода: явная инфраструктура на Terraform с разным хостингом под каждый сервис против «инфраструктуры из модели приложения». Что генерирует Aspire, что теряется (Flex Consumption, слоты App Service, ACI), сколько это стоит.
+**Зачем.** Сравнить на своём коде два подхода: явная инфраструктура на Bicep с разным хостингом под каждый сервис против «инфраструктуры из модели приложения». Что генерирует Aspire, что теряется (Flex Consumption, слоты App Service, ACI), сколько это стоит.
 
 **Вопросы с собеседований:**
 - Когда деплой через Aspire и `azd` оправдан, а когда нужен отдельный IaC?
