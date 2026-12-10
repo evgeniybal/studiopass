@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/StudioPass.AppHost/StudioPass.AppHost.csproj" />
+    <Project Path="src/StudioPass.ServiceDefaults/StudioPass.ServiceDefaults.csproj" />
+    <Project Path="src/StudioPass.Web/StudioPass.Web.csproj" />
+  </Folder>
+</Solution>
