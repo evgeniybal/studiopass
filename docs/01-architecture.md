@@ -59,7 +59,7 @@
 | NFR-5 | Видео и фото **дешево хранить годами** | Тиры Blob, lifecycle policies, Archive |
 | NFR-6 | **Никаких секретов в коде и конфиге** | Managed Identity, Key Vault, ротация |
 | NFR-7 | Любой запрос можно **отследить через все сервисы** | OpenTelemetry, сквозной `traceparent` в сообщениях |
-| NFR-8 | Вся инфраструктура **воспроизводима одной командой** | Bicep + `azd up` |
+| NFR-8 | Вся инфраструктура **воспроизводима одной командой** | Terraform + `azd up` |
 | NFR-9 | **Бюджет** учебного проекта — десятки евро в месяц, а не сотни | Serverless и бесплатные тиры; дорогие ресурсы только на время урока |
 
 ---
@@ -609,7 +609,7 @@ sequenceDiagram
 | `id-notify` | Azure Service Bus Data Receiver; Storage Queue Data Message Sender и Message Processor; Storage Table Data Contributor; Key Vault Secrets User | очередь `notify-ingest`; очередь `notifications`; таблица; секрет `telegram-bot-token` |
 | `id-github` (федеративная, OIDC) | Contributor + User Access Administrator (с условием) | resource group |
 
-Таблица — минимальный набор, а не исчерпывающий. Точные имена ролей проверяем по Microsoft Learn, когда пишем Bicep каждого урока.
+Таблица — минимальный набор, а не исчерпывающий. Точные имена ролей проверяем по Microsoft Learn, когда пишем Terraform каждого урока.
 
 ### Секреты и конфигурация
 
@@ -646,9 +646,12 @@ studiopass/
 ├── azure.yaml                    # azd: сервисы и хуки
 ├── docs/                         # эта спецификация + уроки
 │   └── lessons/                  # HTML-уроки туториала
-├── infra/                        # Bicep
-│   ├── main.bicep
-│   └── modules/                  # cosmos, servicebus, storage, functions, aca, apim, ...
+├── infra/                        # Terraform (azd: infra.provider = terraform)
+│   ├── main.tf, variables.tf, outputs.tf, providers.tf
+│   ├── main.tfvars.json          # azd подставляет переменные окружения
+│   ├── provider.conf.json        # remote state backend для azd
+│   ├── modules/                  # cosmos, servicebus, storage, functions, aca, apim, ...
+│   └── bicep-compare/            # урок 1: один модуль на Bicep для сравнения
 ├── src/
 │   ├── StudioPass.AppHost/       # .NET Aspire: локальная оркестрация
 │   ├── StudioPass.ServiceDefaults/  # OpenTelemetry, resilience, health checks
@@ -672,8 +675,11 @@ studiopass/
 ### Окружения и деплой
 
 - **Одно окружение `dev`** в регионе с поддержкой Flex Consumption (например, West Europe или Sweden Central — проверить при создании).
-- **Bicep + `azd`**: `azd up` поднимает всё с нуля, `azd down --purge` удаляет. Модули включаются флагами (`enableEventHubs`, `enableRedis`, `enableAks`), чтобы дорогие ресурсы жили только во время урока.
-- **GitHub Actions** с **OIDC** (федеративные учётные данные, без секретов): build → тесты (эмуляторы) → `azd provision` → `azd deploy`.
+- **Terraform + `azd`**: `azd up` поднимает всё с нуля (`terraform apply`), `azd down --purge` удаляет (`terraform destroy`). Модули включаются переменными-флагами (`enable_event_hubs`, `enable_redis`, `enable_aks`), чтобы дорогие ресурсы жили только во время урока.
+- **Terraform state**: backend `azurerm` в Storage Account в отдельной resource group `rg-studiopass-tfstate`. Её создаём один раз в уроке 0 через Azure CLI (bootstrap: Terraform не может хранить state в хранилище, которое сам же и создаёт). Доступ к state через Entra ID (роль Storage Blob Data Contributor), блокировка — blob lease. Versioning и soft delete на контейнере state включены.
+- **Провайдеры**: `azurerm` 4.x как основной; `azapi` — для ресурсов и свойств, которых ещё нет в `azurerm` (новые возможности Azure появляются в нём с задержкой). Версии провайдеров зафиксированы, `.terraform.lock.hcl` в git.
+- **Bicep** — не основной IaC. В уроке 1 один модуль (Log Analytics + Application Insights) дублируется на Bicep, чтобы сравнить подходы и увидеть ARM JSON (`bicep build`): это темы AZ-204.
+- **GitHub Actions** с **OIDC** (федеративные учётные данные, без секретов): build → тесты (эмуляторы) → `terraform plan` (артефакт для ревью) → `azd provision` → `azd deploy`.
 - **ACR Tasks**: образы Payments, FakePay, Reports, Assistant собираются в облаке (`az acr build`), без локального Docker в CI.
 - **App Service slots**: деплой BFF в `staging` → smoke-тест → **swap** в production.
 - **Container Apps revisions**: новая версия Payments получает 20% трафика → проверка метрик → 100%.
