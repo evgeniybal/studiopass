@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Урок {{NN}}. {{TITLE}} — StudioPass</title>
+
+<!-- Code highlighting: highlight.js, pinned version, theme follows the system color scheme -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github.min.css" media="(prefers-color-scheme: light)">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github-dark.min.css" media="(prefers-color-scheme: dark)">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/languages/csharp.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/languages/bash.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/languages/json.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/languages/yaml.min.js"></script>
+
+<style>
+  :root {
+    --bg: #fbfaf7;
+    --bg-soft: #f1efe9;
+    --fg: #1f2328;
+    --fg-muted: #59636e;
+    --border: #d9d6cd;
+    --accent: #0b6bcb;
+    --why: #0b6bcb;      /* «Почему так» */
+    --warn: #b35900;     /* «Внимание» */
+    --interview: #7b3fbf;/* «На собеседовании» */
+    --learning: #1a7f37; /* «LEARNING» */
+    --code-bg: #f3f1eb;
+    --toc-width: 17rem;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #15171a;
+      --bg-soft: #1d2024;
+      --fg: #e6e6e3;
+      --fg-muted: #9aa1a9;
+      --border: #30353b;
+      --accent: #5aa9ff;
+      --why: #5aa9ff;
+      --warn: #f0a05a;
+      --interview: #c39bf0;
+      --learning: #56c271;
+      --code-bg: #0f1113;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 1.5rem; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 17.5px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+
+  .layout {
+    display: grid;
+    grid-template-columns: var(--toc-width) minmax(0, 1fr);
+    gap: 3rem;
+    max-width: calc(var(--toc-width) + 75ch + 6rem);
+    margin: 0 auto;
+    padding: 2rem 1.5rem 4rem;
+  }
+
+  /* Table of contents: sticky sidebar on wide screens, block on top on narrow ones */
+  nav.toc {
+    position: sticky;
+    top: 1.5rem;
+    align-self: start;
+    max-height: calc(100vh - 3rem);
+    overflow-y: auto;
+    font-size: 0.9rem;
+  }
+  nav.toc .toc-title { font-weight: 600; color: var(--fg-muted); text-transform: uppercase; letter-spacing: .05em; font-size: .75rem; }
+  nav.toc ol { list-style: none; padding: 0; margin: .5rem 0 0; }
+  nav.toc li { margin: .15rem 0; }
+  nav.toc a {
+    display: block; padding: .2rem .6rem; border-left: 2px solid transparent;
+    color: var(--fg-muted); text-decoration: none;
+  }
+  nav.toc a:hover { color: var(--fg); }
+  nav.toc a.active { color: var(--accent); border-left-color: var(--accent); }
+
+  @media (max-width: 960px) {
+    .layout { grid-template-columns: 1fr; gap: 1.5rem; }
+    nav.toc { position: static; max-height: none; border: 1px solid var(--border); border-radius: 8px; padding: 1rem; background: var(--bg-soft); }
+  }
+
+  main { max-width: 75ch; min-width: 0; }
+
+  header.lesson-header .kicker { color: var(--fg-muted); font-size: .9rem; margin: 0; }
+  h1 { font-size: 2.1rem; line-height: 1.25; margin: .25rem 0 1rem; }
+  h2 { font-size: 1.55rem; line-height: 1.3; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+  h3 { font-size: 1.2rem; margin: 2rem 0 .75rem; }
+  h2 a.anchor, h3 a.anchor { color: var(--border); text-decoration: none; margin-left: .4rem; opacity: 0; }
+  h2:hover a.anchor, h3:hover a.anchor { opacity: 1; }
+
+  a { color: var(--accent); }
+  p, ul, ol { margin: 0 0 1rem; }
+
+  code { font-family: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace; font-size: .88em; }
+  :not(pre) > code { background: var(--code-bg); padding: .1em .35em; border-radius: 4px; }
+  pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; overflow-x: auto; line-height: 1.5; }
+  pre code.hljs { background: transparent; padding: 0; }
+
+  table { width: 100%; border-collapse: collapse; margin: 0 0 1.25rem; font-size: .93rem; display: block; overflow-x: auto; }
+  th, td { border: 1px solid var(--border); padding: .45rem .7rem; text-align: left; vertical-align: top; }
+  th { background: var(--bg-soft); }
+
+  /* Callouts */
+  .callout { border-left: 4px solid var(--c); background: color-mix(in srgb, var(--c) 8%, transparent); border-radius: 0 8px 8px 0; padding: .8rem 1rem; margin: 1.25rem 0; }
+  .callout > .callout-title { font-weight: 700; color: var(--c); margin-bottom: .3rem; }
+  .callout > :last-child { margin-bottom: 0; }
+  .callout.why       { --c: var(--why); }
+  .callout.warn      { --c: var(--warn); }
+  .callout.interview { --c: var(--interview); }
+  .callout.learning  { --c: var(--learning); }
+
+  /* Steps */
+  .step { border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.25rem; margin: 1.25rem 0; }
+  .step > h3 { margin-top: 0; }
+  .step .goal { color: var(--fg-muted); font-style: italic; }
+  .step .check::before { content: "✓ Проверка: "; font-weight: 700; color: var(--learning); }
+
+  /* Interview questions */
+  details.qa { border: 1px solid var(--border); border-radius: 8px; margin: .6rem 0; background: var(--bg-soft); }
+  details.qa > summary { cursor: pointer; padding: .7rem 1rem; font-weight: 600; }
+  details.qa[open] > summary { border-bottom: 1px solid var(--border); }
+  details.qa > .answer { padding: .8rem 1rem; }
+  details.qa > .answer > :last-child { margin-bottom: 0; }
+
+  /* Checklist */
+  ul.checklist { list-style: none; padding-left: 0; }
+  ul.checklist li::before { content: "☐ "; color: var(--fg-muted); }
+
+  .mermaid { margin: 1.25rem 0; text-align: center; }
+
+  nav.pager { display: flex; justify-content: space-between; gap: 1rem; margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--border); }
+  nav.pager a { text-decoration: none; }
+  nav.pager .disabled { color: var(--fg-muted); }
+</style>
+</head>
+<body>
+<div class="layout">
+
+  <nav class="toc" aria-label="Оглавление">
+    <div class="toc-title">Урок {{NN}}</div>
+    <ol>
+      <li><a href="#where">1. Где мы сейчас</a></li>
+      <li><a href="#business">2. Бизнес-задача</a></li>
+      <li><a href="#theory">3. Теория</a></li>
+      <li><a href="#build">4. Что строим</a></li>
+      <li><a href="#steps">5. Шаги</a></li>
+      <li><a href="#pitfalls">6. Типичные ошибки</a></li>
+      <li><a href="#learning">7. Учебная избыточность</a></li>
+      <li><a href="#done">8. Проверка результата</a></li>
+      <li><a href="#interview">9. Вопросы с собеседований</a></li>
+      <li><a href="#cleanup">10. Уборка и стоимость</a></li>
+      <li><a href="#links">11. Ссылки</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <header class="lesson-header">
+      <p class="kicker">StudioPass · туториал по Azure · урок {{NN}} из 13</p>
+      <h1>{{TITLE}}</h1>
+      <p>{{ONE_PARAGRAPH_SUMMARY}}</p>
+    </header>
+
+    <section id="where">
+      <h2>1. Где мы сейчас<a class="anchor" href="#where">#</a></h2>
+      <p>{{WHAT_IS_ALREADY_BUILT}}</p>
+      <pre class="mermaid">
+flowchart LR
+    User[Пользователь] --> Web[StudioPass.Web]
+      </pre>
+    </section>
+
+    <section id="business">
+      <h2>2. Бизнес-задача урока<a class="anchor" href="#business">#</a></h2>
+      <p>{{WHAT_THE_SCHOOL_NEEDS_AND_WHY}}</p>
+    </section>
+
+    <section id="theory">
+      <h2>3. Теория<a class="anchor" href="#theory">#</a></h2>
+
+      <h3 id="theory-topic-1">{{TOPIC}}</h3>
+      <p>{{WHAT_IT_IS_HOW_IT_WORKS_LIMITS_PRICES_ALTERNATIVES}}</p>
+
+      <div class="callout why">
+        <div class="callout-title">Почему так</div>
+        <p>{{WHY}}</p>
+      </div>
+
+      <div class="callout warn">
+        <div class="callout-title">Внимание</div>
+        <p>{{WARNING}}</p>
+      </div>
+
+      <div class="callout interview">
+        <div class="callout-title">На собеседовании</div>
+        <p>{{INTERVIEW_TIP}}</p>
+      </div>
+
+      <table>
+        <thead><tr><th>Вариант</th><th>Когда выбирать</th><th>Ограничения</th></tr></thead>
+        <tbody><tr><td>{{A}}</td><td>{{B}}</td><td>{{C}}</td></tr></tbody>
+      </table>
+    </section>
+
+    <section id="build">
+      <h2>4. Что строим<a class="anchor" href="#build">#</a></h2>
+      <p>{{WHAT_IS_ADDED}}</p>
+      <pre class="mermaid">
+sequenceDiagram
+    participant U as Пользователь
+    participant W as Web
+    U->>W: GET /
+    W-->>U: 200 OK
+      </pre>
+    </section>
+
+    <section id="steps">
+      <h2>5. Шаги<a class="anchor" href="#steps">#</a></h2>
+
+      <div class="step" id="step-1">
+        <h3>Шаг 1. {{STEP_TITLE}}</h3>
+        <p class="goal">Цель: {{STEP_GOAL}}</p>
+        <p>{{WHAT_WE_DO}}</p>
+        <pre><code class="language-bash">az group show --name rg-studiopass-dev</code></pre>
+        <p class="check">{{HOW_TO_VERIFY}}</p>
+      </div>
+    </section>
+
+    <section id="pitfalls">
+      <h2>6. Типичные ошибки и грабли<a class="anchor" href="#pitfalls">#</a></h2>
+      <ul>
+        <li><strong>{{SYMPTOM}}</strong> — {{CAUSE_AND_DIAGNOSIS}}</li>
+      </ul>
+    </section>
+
+    <section id="learning">
+      <h2>7. Учебная избыточность<a class="anchor" href="#learning">#</a></h2>
+      <div class="callout learning">
+        <div class="callout-title">LEARNING: в проде было бы проще</div>
+        <p>{{WHAT_IS_OVERKILL_AND_HOW_PROD_WOULD_DO_IT}}</p>
+      </div>
+    </section>
+
+    <section id="done">
+      <h2>8. Проверка результата<a class="anchor" href="#done">#</a></h2>
+      <ul class="checklist">
+        <li>{{CHECK_ITEM}}</li>
+      </ul>
+    </section>
+
+    <section id="interview">
+      <h2>9. Вопросы с собеседований<a class="anchor" href="#interview">#</a></h2>
+      <p>Сначала ответьте своими словами, потом раскройте ответ.</p>
+      <details class="qa">
+        <summary>{{QUESTION}}</summary>
+        <div class="answer">
+          <p>{{ANSWER_TIED_TO_STUDIOPASS}}</p>
+        </div>
+      </details>
+    </section>
+
+    <section id="cleanup">
+      <h2>10. Уборка и стоимость<a class="anchor" href="#cleanup">#</a></h2>
+      <table>
+        <thead><tr><th>Ресурс</th><th>Примерная цена</th><th>Что делать после урока</th></tr></thead>
+        <tbody><tr><td>{{RESOURCE}}</td><td>{{PRICE}}</td><td>{{ACTION}}</td></tr></tbody>
+      </table>
+    </section>
+
+    <section id="links">
+      <h2>11. Ссылки<a class="anchor" href="#links">#</a></h2>
+      <ul>
+        <li><a href="https://learn.microsoft.com/">{{MS_LEARN_LINK}}</a></li>
+      </ul>
+    </section>
+
+    <nav class="pager" aria-label="Навигация по урокам">
+      <a href="{{PREV_HREF}}">← {{PREV_TITLE}}</a>
+      <a href="{{NEXT_HREF}}">{{NEXT_TITLE}} →</a>
+    </nav>
+  </main>
+</div>
+
+<script>
+  hljs.highlightAll();
+
+  // Highlight the TOC entry of the section currently in view
+  const links = new Map([...document.querySelectorAll('nav.toc a')].map(a => [a.getAttribute('href').slice(1), a]));
+  const observer = new IntersectionObserver(entries => {
+    for (const e of entries) {
+      if (e.isIntersecting) {
+        links.forEach(a => a.classList.remove('active'));
+        links.get(e.target.id)?.classList.add('active');
+      }
+    }
+  }, { rootMargin: '0px 0px -70% 0px' });
+  document.querySelectorAll('main > section[id]').forEach(s => observer.observe(s));
+</script>
+
+<!-- Diagrams: Mermaid, pinned version, theme follows the system color scheme -->
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs';
+  const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  mermaid.initialize({ startOnLoad: true, theme: dark ? 'dark' : 'neutral', securityLevel: 'strict' });
+</script>
+</body>
+</html>
