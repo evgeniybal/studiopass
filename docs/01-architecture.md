@@ -681,7 +681,10 @@ studiopass/
 
 ### Локальная разработка
 
-- **.NET Aspire AppHost** поднимает все сервисы и эмуляторы одной командой: Azurite (Blob, Queue, Table), Cosmos DB emulator, Service Bus emulator, Event Hubs emulator, Redis, SQL Server в контейнере.
+- **По умолчанию локальный код работает с настоящими dev-ресурсами в Azure** (`rg-studiopass-dev`). Цель проекта — понять Azure, поэтому всё, что делает код на ноутбуке, должно быть видно в портале: сообщения в очередях и подписках Service Bus (Service Bus Explorer), документы в Cosmos DB (Data Explorer), блобы, метрики.
+- **.NET Aspire AppHost** поднимает сервисы и передаёт им адреса dev-ресурсов (endpoint, без ключей). Аутентификация — `DefaultAzureCredential`: локально это `az login` разработчика. Data-plane роли разработчику (Service Bus Data Sender/Receiver, Cosmos DB Built-in Data Contributor, Storage Blob Data Contributor и т.д.) выдаёт Bicep, параметр `developerPrincipalId`, а не руками в портале.
+- **Эмуляторы** (Azurite, Cosmos DB, Service Bus, Event Hubs, Redis, SQL Server) — для автоматических интеграционных тестов и работы без интернета. Режим переключается в AppHost (например, `--use-emulators`).
+- **Сначала портал, потом код**: каждый новый ресурс сначала создаём и разбираем в портале руками, затем описываем в Bicep, а ручной ресурс удаляем.
 - Aspire Dashboard показывает логи, трассы и метрики локально — те же OpenTelemetry-данные, что потом уйдут в Application Insights.
 
 ### Ориентировочный бюджет (проверить в Pricing Calculator)

@@ -19,7 +19,7 @@
 
 - **.NET 10**, C# latest, nullable enabled, file-scoped namespaces.
 - **Azure Functions**: isolated worker model, **Flex Consumption**. Никакого in-process.
-- **.NET Aspire** для локальной оркестрации; эмуляторы: Azurite, Cosmos DB, Service Bus, Event Hubs, Redis, SQL Server.
+- **.NET Aspire** для локальной оркестрации. **Локально по умолчанию — настоящие dev-ресурсы в Azure** (всё видно в портале), аутентификация через `az login` + `DefaultAzureCredential`, роли разработчику выдаёт Bicep. Эмуляторы (Azurite, Cosmos DB, Service Bus, Event Hubs, Redis, SQL Server) — для интеграционных тестов и офлайн-работы.
 - **Bicep + azd** для инфраструктуры. Каждый новый ресурс — сначала объяснение, потом модуль в `infra/modules/`. Дорогие ресурсы — за флагами `enableXxx`.
 - **Аутентификация к Azure — только Managed Identity / `DefaultAzureCredential`**. Никаких ключей и connection strings с секретами в коде, `appsettings*.json`, `local.settings.json` в git или в Bicep-выходах.
 - **Сообщения**: CloudEvents 1.0, версия в `type` (`studiopass.booking.confirmed.v1`), `id` = `MessageId`, `traceparent` в каждом сообщении. Схемы в `contracts/`. В Service Bus — binary content mode: атрибуты в application properties `cloudEvents_*`, фильтры подписок по `cloudEvents_type`.
