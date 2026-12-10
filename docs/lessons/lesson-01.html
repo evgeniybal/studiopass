@@ -417,7 +417,25 @@ dotnet new aspire-servicedefaults -o src/StudioPass.ServiceDefaults
 dotnet new web                   -o src/StudioPass.Web
 dotnet new sln -n StudioPass     # .slnx in .NET 10
 dotnet sln add src/*/*.csproj</code></pre>
-        <p>Web ссылается на ServiceDefaults и вызывает <code>builder.AddServiceDefaults()</code> и <code>app.MapDefaultEndpoints()</code>. AppHost регистрирует Web: <code>builder.AddProject&lt;Projects.StudioPass_Web&gt;("web")</code>. Плюс <code>Directory.Build.props</code> с общими настройками (nullable, warnings as errors) и <code>.gitignore</code> для .NET и <code>.azure/</code>.</p>
+        <p>Шаблоны создают три <strong>несвязанных</strong> проекта: пока AppHost ничего не регистрирует, дашборд пустой. Связываем:</p>
+        <pre><code class="language-bash">dotnet add src/StudioPass.Web reference src/StudioPass.ServiceDefaults</code></pre>
+        <pre><code class="language-csharp">// src/StudioPass.AppHost/AppHost.cs — Aspire 17 (package Aspire.Hosting.Dotnet)
+var builder = DistributedApplication.CreateBuilder(args);
+builder.AddDotnetProject("web", "../StudioPass.Web/StudioPass.Web.csproj");
+builder.Build().Run();
+
+// src/StudioPass.Web/Program.cs
+var builder = WebApplication.CreateBuilder(args);
+builder.AddServiceDefaults();   // OpenTelemetry, health checks, service discovery, resilience
+var app = builder.Build();
+app.MapDefaultEndpoints();      // /health and /alive (Development only by default)
+app.MapGet("/", () =&gt; "StudioPass скоро откроется");
+app.Run();</code></pre>
+        <div class="callout warn">
+          <div class="callout-title">Внимание: версии Aspire</div>
+          <p>В Aspire 9 и 13 AppHost строился на SDK <code>Aspire.AppHost.Sdk</code>, который генерирует тип <code>Projects.StudioPass_Web</code>, и проект регистрировали как <code>AddProject&lt;Projects.StudioPass_Web&gt;("web")</code>. Шаблон Aspire 17 создаёт AppHost на обычном <code>Microsoft.NET.Sdk</code> с пакетом <code>Aspire.Hosting.Dotnet</code>: генератора нет, и старый вариант падает с ошибкой <code>CS0234</code>. Регистрация — <code>AddDotnetProject(name, path)</code>.</p>
+        </div>
+        <p>Плюс <code>Directory.Build.props</code> с общими настройками (net10.0, nullable, warnings as errors) и <code>.gitignore</code> для .NET, <code>.azure/</code>.</p>
         <p class="check"><code>dotnet build</code> без ошибок; <code>dotnet run --project src/StudioPass.AppHost</code> открывает дашборд Aspire, в нём ресурс <code>web</code> в статусе Running.</p>
       </div>
 
@@ -637,7 +655,7 @@ dotnet run --project src/StudioPass.AppHost</code></pre>
         <pre><code class="language-csharp">// src/StudioPass.AppHost/AppHost.cs
 var builder = DistributedApplication.CreateBuilder(args);
 
-builder.AddProject&lt;Projects.StudioPass_Web&gt;("web")
+builder.AddDotnetProject("web", "../StudioPass.Web/StudioPass.Web.csproj")
     .WithEnvironment("AppConfig__Endpoint", builder.Configuration["AppConfig:Endpoint"]);
 
 builder.Build().Run();</code></pre>
