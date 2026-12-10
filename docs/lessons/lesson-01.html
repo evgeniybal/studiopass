@@ -120,6 +120,7 @@
   /* Steps */
   .step { border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.25rem; margin: 1.25rem 0; }
   .step > h3 { margin-top: 0; }
+  .step h4 { font-size: 1rem; margin: 1.5rem 0 .5rem; color: var(--fg-muted); }
   .step .goal { color: var(--fg-muted); font-style: italic; }
   .step .check::before { content: "✓ Проверка: "; font-weight: 700; color: var(--learning); }
 
@@ -411,32 +412,75 @@ sequenceDiagram
 
       <div class="step" id="step-1">
         <h3>Шаг 1. Каркас решения: AppHost, ServiceDefaults, Web</h3>
-        <p class="goal">Цель: решение собирается и запускается локально через Aspire, дашборд открывается.</p>
-        <pre><code class="language-bash">dotnet new aspire-apphost        -o src/StudioPass.AppHost
+        <p class="goal">Цель: решение собирается и запускается локально через Aspire, в дашборде виден ресурс <code>web</code> и его трассы.</p>
+
+        <h4>1.1. Создать проекты и solution</h4>
+        <pre><code class="language-bash">cd ~/github/studiopass
+dotnet new list aspire                       # check that Aspire templates are installed
+
+dotnet new aspire-apphost         -o src/StudioPass.AppHost
 dotnet new aspire-servicedefaults -o src/StudioPass.ServiceDefaults
-dotnet new web                   -o src/StudioPass.Web
-dotnet new sln -n StudioPass     # .slnx in .NET 10
+dotnet new web                    -o src/StudioPass.Web
+dotnet new sln -n StudioPass                 # creates StudioPass.slnx (.NET 10 default format)
 dotnet sln add src/*/*.csproj</code></pre>
-        <p>Шаблоны создают три <strong>несвязанных</strong> проекта: пока AppHost ничего не регистрирует, дашборд пустой. Связываем:</p>
-        <pre><code class="language-bash">dotnet add src/StudioPass.Web reference src/StudioPass.ServiceDefaults</code></pre>
+        <p>Шаблоны создают три <strong>несвязанных</strong> проекта. AppHost пока ничего не регистрирует, поэтому если запустить его сейчас, дашборд Aspire откроется пустым. Web — шаблонный «Hello World!» и ничего не знает ни про ServiceDefaults, ни про Aspire.</p>
+
+        <h4>1.2. Связать проекты</h4>
+        <pre><code class="language-bash"># Web uses the shared defaults (OpenTelemetry, health checks, resilience)
+dotnet add src/StudioPass.Web reference src/StudioPass.ServiceDefaults
+
+# Optional: AppHost -> Web reference. Not required by AddDotnetProject (path is explicit),
+# but then `dotnet build` of the AppHost also builds Web.
+dotnet add src/StudioPass.AppHost reference src/StudioPass.Web</code></pre>
         <pre><code class="language-csharp">// src/StudioPass.AppHost/AppHost.cs — Aspire 17 (package Aspire.Hosting.Dotnet)
 var builder = DistributedApplication.CreateBuilder(args);
 builder.AddDotnetProject("web", "../StudioPass.Web/StudioPass.Web.csproj");
-builder.Build().Run();
-
-// src/StudioPass.Web/Program.cs
+builder.Build().Run();</code></pre>
+        <pre><code class="language-csharp">// src/StudioPass.Web/Program.cs
 var builder = WebApplication.CreateBuilder(args);
-builder.AddServiceDefaults();   // OpenTelemetry, health checks, service discovery, resilience
+builder.AddServiceDefaults();      // OpenTelemetry, health checks, service discovery, resilience
+
 var app = builder.Build();
-app.MapDefaultEndpoints();      // /health and /alive (Development only by default)
+app.MapDefaultEndpoints();         // /health and /alive (Development only by default)
+
 app.MapGet("/", () =&gt; "StudioPass скоро откроется");
+
 app.Run();</code></pre>
         <div class="callout warn">
           <div class="callout-title">Внимание: версии Aspire</div>
-          <p>В Aspire 9 и 13 AppHost строился на SDK <code>Aspire.AppHost.Sdk</code>, который генерирует тип <code>Projects.StudioPass_Web</code>, и проект регистрировали как <code>AddProject&lt;Projects.StudioPass_Web&gt;("web")</code>. Шаблон Aspire 17 создаёт AppHost на обычном <code>Microsoft.NET.Sdk</code> с пакетом <code>Aspire.Hosting.Dotnet</code>: генератора нет, и старый вариант падает с ошибкой <code>CS0234</code>. Регистрация — <code>AddDotnetProject(name, path)</code>.</p>
+          <p>В Aspire 9 и 13 AppHost строился на SDK <code>Aspire.AppHost.Sdk</code>, который генерирует тип <code>Projects.StudioPass_Web</code>, и проект регистрировали как <code>AddProject&lt;Projects.StudioPass_Web&gt;("web")</code>. Шаблон Aspire 17 создаёт AppHost на обычном <code>Microsoft.NET.Sdk</code> с пакетом <code>Aspire.Hosting.Dotnet</code>: генератора нет, и старый вариант падает с ошибкой <code>CS0234: 'StudioPass_Web' does not exist in the namespace 'Projects'</code>. Регистрация — <code>AddDotnetProject(name, path)</code>. Проверь версию в <code>StudioPass.AppHost.csproj</code>, прежде чем копировать примеры из интернета.</p>
         </div>
-        <p>Плюс <code>Directory.Build.props</code> с общими настройками (net10.0, nullable, warnings as errors) и <code>.gitignore</code> для .NET, <code>.azure/</code>.</p>
-        <p class="check"><code>dotnet build</code> без ошибок; <code>dotnet run --project src/StudioPass.AppHost</code> открывает дашборд Aspire, в нём ресурс <code>web</code> в статусе Running.</p>
+
+        <h4>1.3. Общие настройки сборки: Directory.Build.props</h4>
+        <p>Файл в корне репозитория автоматически подключается ко всем проектам ниже. Общие настройки живут в одном месте, а не копируются в каждый <code>.csproj</code>.</p>
+        <pre><code class="language-xml">&lt;!-- Directory.Build.props --&gt;
+&lt;Project&gt;
+  &lt;!-- Shared settings for every project in the solution --&gt;
+  &lt;PropertyGroup&gt;
+    &lt;TargetFramework&gt;net10.0&lt;/TargetFramework&gt;
+    &lt;LangVersion&gt;latest&lt;/LangVersion&gt;
+    &lt;Nullable&gt;enable&lt;/Nullable&gt;
+    &lt;ImplicitUsings&gt;enable&lt;/ImplicitUsings&gt;
+    &lt;TreatWarningsAsErrors&gt;true&lt;/TreatWarningsAsErrors&gt;
+    &lt;AnalysisLevel&gt;latest-recommended&lt;/AnalysisLevel&gt;
+  &lt;/PropertyGroup&gt;
+&lt;/Project&gt;</code></pre>
+        <p>Затем убираем из всех трёх <code>.csproj</code> строки <code>TargetFramework</code>, <code>Nullable</code> и <code>ImplicitUsings</code> (и опустевшие <code>PropertyGroup</code>): они теперь приходят из <code>Directory.Build.props</code>. В AppHost остаются <code>OutputType</code> и <code>UserSecretsId</code>, в ServiceDefaults — <code>IsAspireSharedProject</code>.</p>
+
+        <h4>1.4. .gitignore</h4>
+        <pre><code class="language-bash">dotnet new gitignore --force    # standard .NET ignore list: bin/, obj/, .vs/, *.user ...
+cat &gt;&gt; .gitignore &lt;&lt;'EOF'
+
+# azd environments (subscription IDs, deployment outputs) — local only
+.azure/
+EOF
+git status --short --untracked-files=all   # no bin/ or obj/ in the list</code></pre>
+
+        <h4>1.5. Собрать и запустить</h4>
+        <pre><code class="language-bash">dotnet build                                  # must pass with zero warnings
+dotnet run --project src/StudioPass.AppHost   # opens the Aspire dashboard</code></pre>
+        <p>В дашборде открой endpoint ресурса <code>web</code>, затем вкладки <strong>Structured logs</strong> и <strong>Traces</strong>: там уже виден запрос к <code>/</code>. Трассы появляются благодаря <code>AddServiceDefaults()</code>: в нём настроен OpenTelemetry, а AppHost передаёт сервису адрес дашборда через переменную <code>OTEL_EXPORTER_OTLP_ENDPOINT</code>. Тот же OpenTelemetry в шаге 7 будет отправлять данные в Application Insights.</p>
+        <p class="check"><code>dotnet build</code> без ошибок и предупреждений; в дашборде Aspire ресурс <code>web</code> в статусе Running, в Traces виден запрос к <code>/</code>; в <code>git status</code> нет <code>bin/</code> и <code>obj/</code>.</p>
       </div>
 
       <div class="step" id="step-2">
