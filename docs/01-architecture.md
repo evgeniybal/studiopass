@@ -671,7 +671,7 @@ studiopass/
 
 ### Окружения и деплой
 
-- **Одно окружение `dev`** в регионе с поддержкой Flex Consumption (например, West Europe или Sweden Central — проверить при создании).
+- **Одно окружение `dev`** в регионе **Germany West Central** (`germanywestcentral`): есть Flex Consumption (проверено `az functionapp list-flexconsumption-locations`, 2026-12-10), близко к разработчику — важно, потому что локальный код работает с настоящими ресурсами в Azure.
 - **Bicep + `azd`**: `azd up` поднимает всё с нуля, `azd down --purge` удаляет. Модули включаются флагами (`enableEventHubs`, `enableRedis`, `enableAks`), чтобы дорогие ресурсы жили только во время урока.
 - **Aspire — только для локальной разработки** (оркестрация сервисов и эмуляторов, дашборд OpenTelemetry, интеграционные тесты). В `azure.yaml` перечислены сервисы по отдельности (`host: function` / `appservice` / `containerapp`), а не `AppHost`: иначе `azd` сгенерирует инфраструктуру из модели Aspire, и наши Bicep-модули в `infra/` перестанут быть источником правды. Деплой через Aspire в Container Apps — отдельный эксперимент после урока 13 (см. план уроков).
 - **GitHub Actions** с **OIDC** (федеративные учётные данные, без секретов): build → тесты (эмуляторы) → `azd provision` → `azd deploy`.

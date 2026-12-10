@@ -299,7 +299,7 @@ flowchart LR
         <li><strong>Availability zones</strong> — физически разделённые датацентры внутри региона. Для dev они не нужны, но вопрос о них на собеседованиях частый.</li>
         <li><strong>Цена зависит от региона.</strong> Разница в 10–20% нормальна.</li>
       </ul>
-      <p>Все ресурсы StudioPass ставим в один регион: так нет платы за межрегиональный трафик и меньше задержки. Кандидаты — Sweden Central и West Europe. В отношении West Europe встречались сообщения о том, что Flex Consumption там недоступен, поэтому решаем по выводу команды в шаге 3.</p>
+      <p>Все ресурсы StudioPass ставим в один регион: так нет платы за межрегиональный трафик и меньше задержки. Мы работаем из Европы, а локальный код ходит в настоящие ресурсы Azure, поэтому регион должен быть близко: каждый вызов в регион на другом континенте добавляет около 150 мс. Список доступных регионов Flex Consumption со временем меняется, поэтому решаем по выводу команды в шаге 3. В StudioPass выбран <code>germanywestcentral</code> (Франкфурт).</p>
 
       <h3 id="theory-approach">3.5. Как мы будем работать с ресурсами</h3>
       <p>Каждый новый ресурс в курсе проходит три стадии:</p>
@@ -384,8 +384,8 @@ az account set --subscription "&lt;subscription-id&gt;"</code></pre>
         <h3>Шаг 3. Выбрать регион</h3>
         <p class="goal">Цель: регион, где есть Flex Consumption. В нём будут жить все ресурсы проекта.</p>
         <pre><code class="language-bash">az functionapp list-flexconsumption-locations --query "[].name" -o tsv | sort</code></pre>
-        <p>Выбираем регион из списка, ближайший к тебе (например, <code>swedencentral</code>), и запоминаем его:</p>
-        <pre><code class="language-bash">export LOCATION=swedencentral</code></pre>
+        <p>Выбираем регион из списка, ближайший к тебе (в StudioPass — <code>germanywestcentral</code>), и запоминаем его. Переменная живёт только в текущем терминале: в новом терминале её нужно задать снова.</p>
+        <pre><code class="language-bash">export LOCATION=germanywestcentral</code></pre>
         <p class="check">Выбранный регион есть в выводе команды.</p>
       </div>
 
