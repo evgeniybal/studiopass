@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Урок 0. Подготовка окружения — StudioPass</title>
+
+<!-- Code highlighting: highlight.js, pinned version, theme follows the system color scheme -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github.min.css" media="(prefers-color-scheme: light)">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github-dark.min.css" media="(prefers-color-scheme: dark)">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/languages/csharp.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/languages/bash.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/languages/json.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/languages/yaml.min.js"></script>
+
+<style>
+  :root {
+    --bg: #fbfaf7;
+    --bg-soft: #f1efe9;
+    --fg: #1f2328;
+    --fg-muted: #59636e;
+    --border: #d9d6cd;
+    --accent: #0b6bcb;
+    --why: #0b6bcb;      /* «Почему так» */
+    --warn: #b35900;     /* «Внимание» */
+    --interview: #7b3fbf;/* «На собеседовании» */
+    --learning: #1a7f37; /* «LEARNING» */
+    --code-bg: #f3f1eb;
+    --toc-width: 17rem;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #15171a;
+      --bg-soft: #1d2024;
+      --fg: #e6e6e3;
+      --fg-muted: #9aa1a9;
+      --border: #30353b;
+      --accent: #5aa9ff;
+      --why: #5aa9ff;
+      --warn: #f0a05a;
+      --interview: #c39bf0;
+      --learning: #56c271;
+      --code-bg: #0f1113;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 1.5rem; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 17.5px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+
+  .layout {
+    display: grid;
+    grid-template-columns: var(--toc-width) minmax(0, 1fr);
+    gap: 3rem;
+    max-width: calc(var(--toc-width) + 75ch + 6rem);
+    margin: 0 auto;
+    padding: 2rem 1.5rem 4rem;
+  }
+
+  /* Table of contents: sticky sidebar on wide screens, block on top on narrow ones */
+  nav.toc {
+    position: sticky;
+    top: 1.5rem;
+    align-self: start;
+    max-height: calc(100vh - 3rem);
+    overflow-y: auto;
+    font-size: 0.9rem;
+  }
+  nav.toc .toc-title { font-weight: 600; color: var(--fg-muted); text-transform: uppercase; letter-spacing: .05em; font-size: .75rem; }
+  nav.toc ol { list-style: none; padding: 0; margin: .5rem 0 0; }
+  nav.toc li { margin: .15rem 0; }
+  nav.toc a {
+    display: block; padding: .2rem .6rem; border-left: 2px solid transparent;
+    color: var(--fg-muted); text-decoration: none;
+  }
+  nav.toc a:hover { color: var(--fg); }
+  nav.toc a.active { color: var(--accent); border-left-color: var(--accent); }
+
+  @media (max-width: 960px) {
+    .layout { grid-template-columns: 1fr; gap: 1.5rem; }
+    nav.toc { position: static; max-height: none; border: 1px solid var(--border); border-radius: 8px; padding: 1rem; background: var(--bg-soft); }
+  }
+
+  main { max-width: 75ch; min-width: 0; }
+
+  header.lesson-header .kicker { color: var(--fg-muted); font-size: .9rem; margin: 0; }
+  h1 { font-size: 2.1rem; line-height: 1.25; margin: .25rem 0 1rem; }
+  h2 { font-size: 1.55rem; line-height: 1.3; margin: 3rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+  h3 { font-size: 1.2rem; margin: 2rem 0 .75rem; }
+  h2 a.anchor, h3 a.anchor { color: var(--border); text-decoration: none; margin-left: .4rem; opacity: 0; }
+  h2:hover a.anchor, h3:hover a.anchor { opacity: 1; }
+
+  a { color: var(--accent); }
+  p, ul, ol { margin: 0 0 1rem; }
+
+  code { font-family: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace; font-size: .88em; }
+  :not(pre) > code { background: var(--code-bg); padding: .1em .35em; border-radius: 4px; }
+  pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; overflow-x: auto; line-height: 1.5; }
+  pre code.hljs { background: transparent; padding: 0; }
+
+  table { width: 100%; border-collapse: collapse; margin: 0 0 1.25rem; font-size: .93rem; display: block; overflow-x: auto; }
+  th, td { border: 1px solid var(--border); padding: .45rem .7rem; text-align: left; vertical-align: top; }
+  th { background: var(--bg-soft); }
+
+  /* Callouts */
+  .callout { border-left: 4px solid var(--c); background: color-mix(in srgb, var(--c) 8%, transparent); border-radius: 0 8px 8px 0; padding: .8rem 1rem; margin: 1.25rem 0; }
+  .callout > .callout-title { font-weight: 700; color: var(--c); margin-bottom: .3rem; }
+  .callout > :last-child { margin-bottom: 0; }
+  .callout.why       { --c: var(--why); }
+  .callout.warn      { --c: var(--warn); }
+  .callout.interview { --c: var(--interview); }
+  .callout.learning  { --c: var(--learning); }
+
+  /* Steps */
+  .step { border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.25rem; margin: 1.25rem 0; }
+  .step > h3 { margin-top: 0; }
+  .step .goal { color: var(--fg-muted); font-style: italic; }
+  .step .check::before { content: "✓ Проверка: "; font-weight: 700; color: var(--learning); }
+
+  /* Interview questions */
+  details.qa { border: 1px solid var(--border); border-radius: 8px; margin: .6rem 0; background: var(--bg-soft); }
+  details.qa > summary { cursor: pointer; padding: .7rem 1rem; font-weight: 600; }
+  details.qa[open] > summary { border-bottom: 1px solid var(--border); }
+  details.qa > .answer { padding: .8rem 1rem; }
+  details.qa > .answer > :last-child { margin-bottom: 0; }
+
+  /* Checklist */
+  ul.checklist { list-style: none; padding-left: 0; }
+  ul.checklist li::before { content: "☐ "; color: var(--fg-muted); }
+
+  .mermaid { margin: 1.25rem 0; text-align: center; }
+
+  nav.pager { display: flex; justify-content: space-between; gap: 1rem; margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--border); }
+  nav.pager a { text-decoration: none; }
+  nav.pager .disabled { color: var(--fg-muted); }
+</style>
+</head>
+<body>
+<div class="layout">
+
+  <nav class="toc" aria-label="Оглавление">
+    <div class="toc-title">Урок 0</div>
+    <ol>
+      <li><a href="#where">1. Где мы сейчас</a></li>
+      <li><a href="#business">2. Бизнес-задача</a></li>
+      <li><a href="#theory">3. Теория</a></li>
+      <li><a href="#build">4. Что строим</a></li>
+      <li><a href="#steps">5. Шаги</a></li>
+      <li><a href="#pitfalls">6. Типичные ошибки</a></li>
+      <li><a href="#learning">7. Учебная избыточность</a></li>
+      <li><a href="#done">8. Проверка результата</a></li>
+      <li><a href="#interview">9. Вопросы с собеседований</a></li>
+      <li><a href="#cleanup">10. Уборка и стоимость</a></li>
+      <li><a href="#links">11. Ссылки</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <header class="lesson-header">
+      <p class="kicker">StudioPass · туториал по Azure · урок 0 из 13</p>
+      <h1>Подготовка окружения</h1>
+      <p>Кода в этом уроке нет. Мы готовим рабочее место и разбираемся с тем, на чём держится всё остальное в Azure: как устроена иерархия ресурсов, что такое resource providers и как не получить неожиданный счёт. Без этого непонятно, к чему потом привязываются роли, политики и бюджеты.</p>
+    </header>
+
+    <section id="where">
+      <h2>1. Где мы сейчас<a class="anchor" href="#where">#</a></h2>
+      <p>В Azure пока ничего нет. На машине уже установлены .NET 10 SDK, Azure CLI (вход в подписку выполнен), Functions Core Tools v4, Docker, Python 3.12 и <code>gh</code>. Нет <code>azd</code>, а Node.js установлен в версии 25: это «current», а не LTS. В репозитории есть только документация, и у него ещё нет удалённого репозитория на GitHub.</p>
+      <p>К концу урока картина будет такой:</p>
+      <pre class="mermaid">
+flowchart TB
+    subgraph Tenant["Entra ID tenant"]
+      subgraph Sub["Subscription: budget 30 € + оповещения, providers зарегистрированы"]
+        RGD["rg-studiopass-dev<br/>(пока пустая)"]
+      end
+    end
+    Dev["Твоя машина<br/>az, azd, bicep, func, dotnet"] -- "az login (Entra ID)" --> Tenant
+    Repo["GitHub: studiopass (private)"]
+    Dev -- "git push" --> Repo
+      </pre>
+    </section>
+
+    <section id="business">
+      <h2>2. Бизнес-задача урока<a class="anchor" href="#business">#</a></h2>
+      <p>Задачи от школы пока нет: ей нужен будет сайт, но это урок 1. У нас своя задача: <strong>не получить неожиданный счёт</strong>. По ходу курса мы будем поднимать Event Hubs, APIM, Redis и AKS. Забытый на выходные ресурс может стоить больше, чем весь остальной проект. Бюджет с оповещениями — это сигнализация: тратить он не мешает, но сообщит вовремя.</p>
+      <p>Вторая задача — подготовить подписку и инструменты так, чтобы в следующих уроках деплой не падал по причинам, не связанным с самим уроком.</p>
+    </section>
+
+    <section id="theory">
+      <h2>3. Теория<a class="anchor" href="#theory">#</a></h2>
+
+      <h3 id="theory-hierarchy">3.1. Иерархия Azure: tenant, management group, subscription, resource group</h3>
+      <p>У каждого ресурса в Azure есть «адрес» в дереве, и почти всё в Azure (права, политики, бюджеты, теги) <strong>наследуется вниз по этому дереву</strong>. Поэтому первое, что стоит понять, — какие уровни в нём есть.</p>
+      <pre class="mermaid">
+flowchart TB
+    T["Entra ID tenant<br/>(каталог пользователей и приложений)"] --> RMG["Root management group"]
+    RMG --> MG1["Management group: Platform"]
+    RMG --> MG2["Management group: Workloads"]
+    MG2 --> S1["Subscription: Prod"]
+    MG2 --> S2["Subscription: Dev"]
+    S2 --> RG1["Resource group: rg-studiopass-dev"]
+    S2 --> RG2["Resource group: другой проект"]
+    RG1 --> R1["Ресурсы: Web App, Cosmos DB, Service Bus, ..."]
+      </pre>
+      <table>
+        <thead><tr><th>Уровень</th><th>Что это</th><th>Что на нём обычно настраивают</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Tenant</strong> (Entra ID)</td><td>Каталог удостоверений: пользователи, группы, регистрации приложений, managed identities. Это не ресурс Azure, а «кто есть кто».</td><td>Пользователи, условный доступ, регистрации приложений</td></tr>
+          <tr><td><strong>Management group</strong></td><td>Папка для подписок. Вложенность до 6 уровней (не считая root).</td><td>Azure Policy и RBAC на много подписок сразу</td></tr>
+          <tr><td><strong>Subscription</strong></td><td>Граница <strong>биллинга</strong> и квот. Одна подписка доверяет ровно одному tenant.</td><td>Бюджеты, квоты, регистрация resource providers</td></tr>
+          <tr><td><strong>Resource group</strong></td><td>Логический контейнер ресурсов с общим жизненным циклом. У группы есть регион, но это регион только её метаданных: ресурсы внутри могут жить в других регионах.</td><td>RBAC на проект, теги, удаление «всё разом»</td></tr>
+          <tr><td><strong>Resource</strong></td><td>Конкретный сервис: Storage Account, Web App, Cosmos DB.</td><td>Настройки сервиса, точечный RBAC</td></tr>
+        </tbody>
+      </table>
+      <p>У каждого ресурса есть <strong>resource ID</strong> — полный путь в этом дереве. Его стоит научиться читать сразу, он будет встречаться везде: в ролях, в логах, в Bicep.</p>
+      <pre><code class="language-bash">/subscriptions/&lt;sub-id&gt;/resourceGroups/rg-studiopass-dev/providers/Microsoft.ServiceBus/namespaces/sb-studiopass/queues/payment-commands
+#              подписка            группа                  provider             тип          имя     дочерний ресурс</code></pre>
+      <div class="callout why">
+        <div class="callout-title">Почему все ресурсы StudioPass в одной группе</div>
+        <p>Resource group — единица жизненного цикла: «создаём вместе, удаляем вместе». Всё dev-окружение StudioPass живёт и умирает целиком: <code>azd down</code> удаляет группу со всем содержимым одной операцией. Права разработчику тоже удобно выдавать на группу: одна роль на один scope.</p>
+      </div>
+      <div class="callout interview">
+        <div class="callout-title">На собеседовании</div>
+        <p>Классический вопрос: «Можно ли перенести ресурс в другую resource group или подписку?» Можно: <code>az resource move</code>. Но не все типы ресурсов это поддерживают, ресурс на время переноса блокируется, а его resource ID меняется, поэтому ломаются все ссылки на него. Отсюда вывод: группы надо продумать сразу.</p>
+      </div>
+
+      <h3 id="theory-providers">3.2. Resource providers</h3>
+      <p>Azure Resource Manager (ARM) — это единая «входная дверь» для всех операций управления: портал, CLI, Bicep и SDK обращаются к одному и тому же REST API. Сам ARM ничего не создаёт, а передаёт запрос <strong>resource provider</strong>'у — сервису, который отвечает за свой тип ресурсов. Например, <code>Microsoft.Web</code> отвечает за App Service и Functions, <code>Microsoft.DocumentDB</code> — за Cosmos DB, <code>Microsoft.ServiceBus</code> — за Service Bus.</p>
+      <pre class="mermaid">
+flowchart LR
+    P["Портал"] --> ARM
+    C["az CLI"] --> ARM
+    B["Bicep / azd"] --> ARM
+    S["Azure SDK"] --> ARM
+    ARM["Azure Resource Manager<br/>(аутентификация, RBAC, Policy, аудит)"] --> W["Microsoft.Web"]
+    ARM --> D["Microsoft.DocumentDB"]
+    ARM --> SB["Microsoft.ServiceBus"]
+      </pre>
+      <p>Чтобы создать ресурс какого-то типа, provider должен быть <strong>зарегистрирован в подписке</strong>. Регистрация — разовая операция на уровне подписки. Она бесплатна и асинхронна: занимает от секунд до нескольких минут.</p>
+      <pre><code class="language-bash">az provider show --namespace Microsoft.App --query registrationState -o tsv
+# NotRegistered → Registering → Registered</code></pre>
+      <div class="callout warn">
+        <div class="callout-title">Внимание: кто регистрирует providers</div>
+        <p>Портал обычно регистрирует provider сам, когда ты впервые создаёшь ресурс. При деплое Bicep или ARM-шаблона Resource Manager тоже пытается зарегистрировать нужные providers (проверить: в документации это описано для providers, указанных в шаблоне). Но так бывает не всегда. Например, provider нужен «косвенно» (диагностические настройки требуют <code>Microsoft.Insights</code>), или ресурс создаётся через CLI или SDK, или у identity в CI нет права на регистрацию. Тогда деплой падает с ошибкой <code>MissingSubscriptionRegistration</code>. Поэтому мы регистрируем всё нужное один раз явно.</p>
+      </div>
+      <p>Для StudioPass понадобятся такие providers:</p>
+      <table>
+        <thead><tr><th>Namespace</th><th>Что это</th><th>Урок</th></tr></thead>
+        <tbody>
+          <tr><td><code>Microsoft.CostManagement</code>, <code>Microsoft.Consumption</code></td><td>Бюджеты и анализ затрат</td><td>0</td></tr>
+          <tr><td><code>Microsoft.Web</code></td><td>App Service, Functions</td><td>1–2</td></tr>
+          <tr><td><code>Microsoft.KeyVault</code>, <code>Microsoft.AppConfiguration</code></td><td>Секреты и настройки</td><td>1</td></tr>
+          <tr><td><code>Microsoft.OperationalInsights</code>, <code>Microsoft.Insights</code></td><td>Log Analytics, Application Insights, алерты</td><td>1</td></tr>
+          <tr><td><code>Microsoft.ManagedIdentity</code></td><td>User-assigned managed identity</td><td>1</td></tr>
+          <tr><td><code>Microsoft.Storage</code></td><td>Storage Account (Blob, Queue, Table)</td><td>2–3</td></tr>
+          <tr><td><code>Microsoft.DocumentDB</code></td><td>Cosmos DB</td><td>2</td></tr>
+          <tr><td><code>Microsoft.EventGrid</code>, <code>Microsoft.Cache</code></td><td>Event Grid, Redis</td><td>5</td></tr>
+          <tr><td><code>Microsoft.ServiceBus</code></td><td>Service Bus</td><td>6</td></tr>
+          <tr><td><code>Microsoft.App</code>, <code>Microsoft.ContainerRegistry</code>, <code>Microsoft.Sql</code></td><td>Container Apps, ACR, Azure SQL</td><td>7</td></tr>
+          <tr><td><code>Microsoft.ApiManagement</code></td><td>APIM</td><td>9</td></tr>
+          <tr><td><code>Microsoft.EventHub</code>, <code>Microsoft.ContainerInstance</code>, <code>Microsoft.SignalRService</code></td><td>Event Hubs, ACI, SignalR</td><td>10</td></tr>
+          <tr><td><code>Microsoft.CognitiveServices</code></td><td>Azure OpenAI / AI Foundry</td><td>12</td></tr>
+        </tbody>
+      </table>
+
+      <h3 id="theory-cost">3.3. Cost Management и бюджеты</h3>
+      <p><strong>Budget</strong> в Azure — это порог расходов на период (месяц, квартал, год) для выбранного scope: подписки, resource group или management group. К бюджету привязываются <strong>оповещения</strong> двух видов:</p>
+      <ul>
+        <li><strong>Actual</strong> — по фактически начисленной сумме: «потрачено 50% бюджета»;</li>
+        <li><strong>Forecasted</strong> — по прогнозу: «при текущем темпе к концу месяца будет 100%». Это самое полезное оповещение, потому что оно срабатывает <em>до</em> того, как деньги потрачены.</li>
+      </ul>
+      <p>Оповещение можно отправить на e-mail или в <strong>action group</strong>: та умеет вызвать webhook, Logic App или Function, например чтобы автоматически остановить ресурсы.</p>
+      <div class="callout warn">
+        <div class="callout-title">Внимание: бюджет не останавливает траты</div>
+        <p>Бюджет — это сигнализация, а не предохранитель. Azure ничего не выключит сам, даже когда бюджет превышен в разы. Кроме того, данные о затратах обновляются с задержкой: обычно до 8–24 часов (проверить). Если ресурс стоит дорого и создан вечером, письмо придёт уже утром. Поэтому в каждом уроке есть раздел «Уборка».</p>
+      </div>
+      <p>Чем ещё контролируют расходы:</p>
+      <table>
+        <thead><tr><th>Инструмент</th><th>Что делает</th><th>Для StudioPass</th></tr></thead>
+        <tbody>
+          <tr><td>Budgets + alerts</td><td>Оповещает о превышении порогов</td><td>Да, сегодня</td></tr>
+          <tr><td>Cost analysis</td><td>Разбивка затрат по ресурсам, тегам, сервисам</td><td>Смотрим в конце каждого урока</td></tr>
+          <tr><td>Теги</td><td>Группировка затрат (<code>project</code>, <code>lesson</code>)</td><td>Ставим на все ресурсы</td></tr>
+          <tr><td>Azure Advisor</td><td>Советы: «этот ресурс почти не используется»</td><td>Обзорно</td></tr>
+          <tr><td>Spending limit</td><td>Жёсткий лимит, есть только у бесплатных и некоторых trial-подписок</td><td>На Pay-As-You-Go его нет</td></tr>
+          <tr><td>Azure Policy</td><td>Запрет дорогих SKU и регионов</td><td>В проде; у нас избыточно</td></tr>
+        </tbody>
+      </table>
+
+      <h3 id="theory-regions">3.4. Регионы</h3>
+      <p>Регион — это набор датацентров в одной географии. Нам важны три вещи:</p>
+      <ul>
+        <li><strong>Не все сервисы и планы есть во всех регионах.</strong> Для нас главное ограничение — Flex Consumption для Functions. Список регионов проверяем командой, а не по памяти: <code>az functionapp list-flexconsumption-locations</code>.</li>
+        <li><strong>Availability zones</strong> — физически разделённые датацентры внутри региона. Для dev они не нужны, но вопрос о них на собеседованиях частый.</li>
+        <li><strong>Цена зависит от региона.</strong> Разница в 10–20% нормальна.</li>
+      </ul>
+      <p>Все ресурсы StudioPass ставим в один регион: так нет платы за межрегиональный трафик и меньше задержки. Кандидаты — Sweden Central и West Europe. В отношении West Europe встречались сообщения о том, что Flex Consumption там недоступен, поэтому решаем по выводу команды в шаге 3.</p>
+
+      <h3 id="theory-approach">3.5. Как мы будем работать с ресурсами</h3>
+      <p>Каждый новый ресурс в курсе проходит три стадии:</p>
+      <ol>
+        <li><strong>Портал.</strong> Создаём ресурс руками и смотрим все его настройки: что можно выбрать, что по умолчанию, что нельзя поменять после создания. Здесь же вкладка <em>Export template</em> показывает, как ресурс выглядит в ARM JSON.</li>
+        <li><strong>Bicep.</strong> Описываем тот же ресурс в коде (<code>infra/modules/</code>), ручной ресурс удаляем, деплоим через <code>azd</code>.</li>
+        <li><strong>Код приложения.</strong> Подключаемся к ресурсу через <code>DefaultAzureCredential</code>. Локально мы тоже работаем с настоящим ресурсом в Azure, поэтому всё, что делает код (сообщения, документы, блобы), видно в портале.</li>
+      </ol>
+      <div class="callout why">
+        <div class="callout-title">Почему Bicep и azd</div>
+        <p>Bicep — родной язык инфраструктуры Azure. Он компилируется в ARM JSON, и описание ресурса в нём почти один в один повторяет то, что видно в портале и в документации REST API. <code>azd</code> склеивает два действия в одну команду: <code>azd provision</code> разворачивает Bicep, а <code>azd deploy</code> выкатывает код сервисов. Так мы тратим минимум сил на деплой и максимум — на сам Azure.</p>
+      </div>
+
+      <h3 id="theory-tools">3.6. Инструменты</h3>
+      <table>
+        <thead><tr><th>Инструмент</th><th>Роль в проекте</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Портал Azure</strong></td><td>Изучать ресурсы и смотреть, что происходит: Service Bus Explorer, Cosmos DB Data Explorer, метрики, логи.</td></tr>
+          <tr><td><strong>Azure CLI</strong> (<code>az</code>)</td><td>Быстро проверить или посмотреть что-то из терминала. Через <code>az login</code> локальный код получает учётные данные (<code>DefaultAzureCredential</code>).</td></tr>
+          <tr><td><strong>Bicep</strong></td><td>Инфраструктура как код. Устанавливается вместе с Azure CLI (<code>az bicep install</code>) и встроен в azd.</td></tr>
+          <tr><td><strong>Azure Developer CLI</strong> (<code>azd</code>)</td><td>Окружения и деплой: <code>azd up</code> = provision (Bicep) + deploy (код сервисов).</td></tr>
+          <tr><td><strong>Functions Core Tools</strong> (<code>func</code>)</td><td>Локальный хост функций.</td></tr>
+          <tr><td><strong>Aspire</strong></td><td>Локальный запуск всех сервисов одной командой и дашборд телеметрии.</td></tr>
+          <tr><td><strong>Docker</strong></td><td>Образы сервисов (Container Apps, ACI) и эмуляторы для автотестов.</td></tr>
+          <tr><td><strong>Node.js LTS</strong></td><td>Сборка фронтенда (Vite).</td></tr>
+        </tbody>
+      </table>
+      <p>Начиная с Aspire 9 отдельный workload <code>dotnet workload install aspire</code> не нужен: достаточно NuGet-пакетов и шаблонов (<code>dotnet new install Aspire.ProjectTemplates</code>). Есть и отдельный CLI <code>aspire</code> (проверить, нужен ли он нам в уроке 1).</p>
+    </section>
+
+    <section id="build">
+      <h2>4. Что строим<a class="anchor" href="#build">#</a></h2>
+      <p>В Azure появится пустая resource group <code>rg-studiopass-dev</code>. Подписка получит бюджет с оповещениями и зарегистрированные providers. Локально будут <code>azd</code>, Bicep и Node.js LTS. На GitHub появится приватный репозиторий.</p>
+      <pre class="mermaid">
+sequenceDiagram
+    participant You as Ты
+    participant ARM as Azure Resource Manager
+    participant CM as Cost Management
+    participant GH as GitHub
+    You->>ARM: az provider register (×N)
+    You->>ARM: az group create rg-studiopass-dev
+    You->>CM: портал: Budget 30 € + 4 оповещения
+    You->>GH: gh repo create --private --push
+      </pre>
+    </section>
+
+    <section id="steps">
+      <h2>5. Шаги<a class="anchor" href="#steps">#</a></h2>
+      <p>Шаги делаем по одному. После каждого выполняем проверку и только потом идём дальше.</p>
+
+      <div class="step" id="step-1">
+        <h3>Шаг 1. Установить azd, Bicep и Node.js LTS</h3>
+        <p class="goal">Цель: на машине есть все инструменты из плана урока.</p>
+        <pre><code class="language-bash"># Azure Developer CLI (official install script)
+curl -fsSL https://aka.ms/install-azd.sh | bash
+
+# Bicep CLI managed by Azure CLI
+az bicep install
+
+# Node.js LTS via nvm (keeps v25 available, but makes LTS the default)
+nvm install --lts &amp;&amp; nvm alias default 'lts/*'
+
+# Aspire project templates (no workload needed since Aspire 9)
+dotnet new install Aspire.ProjectTemplates</code></pre>
+        <p>Если <code>nvm</code> не установлен, сначала поставь его по инструкции из репозитория nvm-sh/nvm.</p>
+        <p class="check"><code>azd version</code>, <code>az bicep version</code>, <code>node --version</code> (чётная мажорная версия, LTS), <code>dotnet new list aspire</code> показывают результат.</p>
+      </div>
+
+      <div class="step" id="step-2">
+        <h3>Шаг 2. Проверить подписку</h3>
+        <p class="goal">Цель: точно знать, в какой подписке и в каком tenant мы работаем.</p>
+        <pre><code class="language-bash">az account show --query "{subscription:name, id:id, tenant:tenantId, user:user.name}" -o table
+az account list --query "[].{name:name, id:id, isDefault:isDefault}" -o table
+
+# If there is more than one subscription, pin the one for the project
+az account set --subscription "&lt;subscription-id&gt;"</code></pre>
+        <p>То же самое в портале: <strong>Subscriptions</strong> → твоя подписка. Посмотри вкладки <em>Overview</em> (тип подписки, offer), <em>Resource providers</em> и <em>Usage + quotas</em>.</p>
+        <p class="check">В <code>az account show</code> нужная подписка, <code>state</code> = <code>Enabled</code>.</p>
+      </div>
+
+      <div class="step" id="step-3">
+        <h3>Шаг 3. Выбрать регион</h3>
+        <p class="goal">Цель: регион, где есть Flex Consumption. В нём будут жить все ресурсы проекта.</p>
+        <pre><code class="language-bash">az functionapp list-flexconsumption-locations --query "[].name" -o tsv | sort</code></pre>
+        <p>Выбираем регион из списка, ближайший к тебе (например, <code>swedencentral</code>), и запоминаем его:</p>
+        <pre><code class="language-bash">export LOCATION=swedencentral</code></pre>
+        <p class="check">Выбранный регион есть в выводе команды.</p>
+      </div>
+
+      <div class="step" id="step-4">
+        <h3>Шаг 4. Зарегистрировать resource providers</h3>
+        <p class="goal">Цель: ни один деплой в курсе не упадёт с ошибкой <code>MissingSubscriptionRegistration</code>.</p>
+        <pre><code class="language-bash">PROVIDERS="Microsoft.CostManagement Microsoft.Consumption Microsoft.Web Microsoft.KeyVault \
+  Microsoft.AppConfiguration Microsoft.OperationalInsights Microsoft.Insights Microsoft.ManagedIdentity \
+  Microsoft.Storage Microsoft.DocumentDB Microsoft.EventGrid Microsoft.Cache Microsoft.ServiceBus \
+  Microsoft.App Microsoft.ContainerRegistry Microsoft.Sql Microsoft.ApiManagement \
+  Microsoft.EventHub Microsoft.ContainerInstance Microsoft.SignalRService Microsoft.CognitiveServices"
+
+for ns in $PROVIDERS; do
+  az provider register --namespace "$ns" --output none &amp;&amp; echo "requested: $ns"
+done</code></pre>
+        <p>Команда без <code>--wait</code> только отправляет запрос: регистрация идёт в фоне. В портале это видно в <strong>Subscriptions → Resource providers</strong>: статус меняется на «Registering», затем на «Registered».</p>
+        <p class="check">Через несколько минут у всех статус <code>Registered</code>:</p>
+        <pre><code class="language-bash">for ns in $PROVIDERS; do
+  printf "%-32s %s\n" "$ns" "$(az provider show --namespace "$ns" --query registrationState -o tsv)"
+done</code></pre>
+      </div>
+
+      <div class="step" id="step-5">
+        <h3>Шаг 5. Создать resource group</h3>
+        <p class="goal">Цель: контейнер для всего dev-окружения, с тегами для анализа затрат.</p>
+        <pre><code class="language-bash">az group create --name rg-studiopass-dev --location "$LOCATION" \
+  --tags project=studiopass env=dev</code></pre>
+        <p>Открой группу в портале. Посмотри вкладки <em>Access control (IAM)</em> (какие роли унаследованы от подписки), <em>Tags</em>, <em>Deployments</em> (пока пусто: здесь будет история каждого Bicep-деплоя) и <em>Cost analysis</em>.</p>
+        <div class="callout why">
+          <div class="callout-title">Что будет с этой группой в уроке 1</div>
+          <p>В уроке 1 Bicep тоже опишет эту группу. Ничего не сломается: ARM-деплой <strong>идемпотентен</strong>. Если ресурс уже существует с теми же свойствами, деплой ничего не меняет. Если свойства отличаются, деплой приводит ресурс к описанию. Это главное отличие декларативного IaC от скрипта из команд <code>create</code>.</p>
+        </div>
+        <p class="check"><code>az group show -n rg-studiopass-dev --query "{location:location, tags:tags}"</code> показывает регион и теги.</p>
+      </div>
+
+      <div class="step" id="step-6">
+        <h3>Шаг 6. Бюджет и оповещения (в портале)</h3>
+        <p class="goal">Цель: письмо придёт до того, как счёт станет неприятным.</p>
+        <p>Создаём через портал: CLI для бюджетов (<code>az consumption budget</code>) пока в preview. Бюджет удобнее изучать в портале: там видно, как прогноз строится по текущим тратам.</p>
+        <ol>
+          <li>Портал → <strong>Cost Management</strong> → <strong>Budgets</strong> → <strong>Add</strong>.</li>
+          <li>Scope: <strong>подписка</strong> (не resource group: так бюджет покрывает всё, включая ресурсы, созданные руками в других группах).</li>
+          <li>Name <code>budget-studiopass</code>, reset period Monthly, amount <strong>30</strong> (в валюте твоего billing account).</li>
+          <li>Alerts: Actual 50%, Actual 80%, Actual 100%, <strong>Forecasted 100%</strong>. Получатель — твой e-mail.</li>
+        </ol>
+        <p>Заодно открой <strong>Cost Management → Cost analysis</strong> и посмотри, как группировать затраты по resource group, сервису и тегу <code>project</code>.</p>
+        <p class="check"><code>az consumption budget list -o table</code> показывает <code>budget-studiopass</code> (команда в preview, предупреждение — норма).</p>
+      </div>
+
+      <div class="step" id="step-7">
+        <h3>Шаг 7. GitHub-репозиторий</h3>
+        <p class="goal">Цель: код живёт на GitHub. Это нужно для CI/CD без секретов (OIDC) в уроке 1.</p>
+        <pre><code class="language-bash">gh auth status
+gh repo create studiopass --private --source . --remote origin --push</code></pre>
+        <p class="check"><code>git remote -v</code> показывает origin, на GitHub видны коммиты.</p>
+      </div>
+
+      <div class="step" id="step-8">
+        <h3>Шаг 8. Telegram-бот</h3>
+        <p class="goal">Цель: токен бота понадобится в уроке 5. Получаем его заранее, потому что это ручная операция.</p>
+        <ol>
+          <li>В Telegram: <code>@BotFather</code> → <code>/newbot</code> → имя и username бота.</li>
+          <li>Токен сохраняем в менеджер паролей. <strong>Не в репозиторий, не в <code>.env</code>, не в заметки.</strong> В уроке 5 он попадёт в Key Vault.</li>
+        </ol>
+        <p class="check">Бот находится поиском в Telegram.</p>
+      </div>
+    </section>
+
+    <section id="pitfalls">
+      <h2>6. Типичные ошибки и грабли<a class="anchor" href="#pitfalls">#</a></h2>
+      <ul>
+        <li><strong><code>MissingSubscriptionRegistration</code></strong> при деплое — provider не зарегистрирован. Лечится шагом 4. Проверка: <code>az provider show -n &lt;ns&gt; --query registrationState</code>.</li>
+        <li><strong>Неправильная подписка.</strong> <code>az login</code> выбирает подписку по умолчанию, и при нескольких подписках ресурсы могут уехать не туда. Проверяй <code>az account show</code> перед каждым уроком.</li>
+        <li><strong>Регион без Flex Consumption.</strong> Ошибка всплывёт только в уроке 2, когда группа и половина ресурсов уже будут в этом регионе. Поэтому регион проверяем командой сейчас (шаг 3).</li>
+        <li><strong>Бюджет «не сработал»</strong> — данные о затратах приходят с задержкой. Первое письмо может прийти через сутки после траты.</li>
+        <li><strong>Токен бота попал в git</strong> — считать его скомпрометированным: отозвать в BotFather (<code>/revoke</code>) и выпустить новый. Удалить токен из истории git мало: он уже мог утечь.</li>
+      </ul>
+    </section>
+
+    <section id="learning">
+      <h2>7. Учебная избыточность<a class="anchor" href="#learning">#</a></h2>
+      <div class="callout learning">
+        <div class="callout-title">LEARNING: в проде было бы иначе</div>
+        <ul>
+          <li><strong>Подписки, а не resource groups.</strong> В проде dev, test и prod — отдельные подписки (граница биллинга, квот и прав) внутри management groups, обычно по схеме Azure Landing Zones. У нас одна подписка: так дешевле и проще.</li>
+          <li><strong>Регистрация providers и бюджеты</strong> задаются политиками и IaC на уровне management group, а не командами из терминала.</li>
+          <li><strong>Ручное создание ресурсов в портале</strong> в проде запрещено политиками или правами: всё идёт через IaC и pipeline. Мы создаём ресурсы руками только для того, чтобы их изучить, и сразу удаляем.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="done">
+      <h2>8. Проверка результата<a class="anchor" href="#done">#</a></h2>
+      <ul class="checklist">
+        <li><code>az account show</code>, <code>azd version</code>, <code>az bicep version</code>, <code>func --version</code>, <code>dotnet --version</code>, <code>node --version</code> (LTS) работают.</li>
+        <li>Все providers из шага 4 в статусе <code>Registered</code>.</li>
+        <li>Есть <code>rg-studiopass-dev</code> в выбранном регионе с тегами.</li>
+        <li>Бюджет <code>budget-studiopass</code> на подписку с 4 оповещениями.</li>
+        <li>Репозиторий на GitHub (private), токен бота сохранён вне репозитория.</li>
+      </ul>
+    </section>
+
+    <section id="interview">
+      <h2>9. Вопросы с собеседований<a class="anchor" href="#interview">#</a></h2>
+      <p>Сначала ответь своими словами, потом раскрой ответ.</p>
+
+      <details class="qa">
+        <summary>Чем отличаются tenant, management group, subscription и resource group?</summary>
+        <div class="answer">
+          <p>Tenant — каталог Entra ID, то есть удостоверения. Management group — папка для подписок, чтобы назначать политики и RBAC на много подписок сразу. Subscription — граница биллинга и квот, доверяет одному tenant. Resource group — контейнер ресурсов с общим жизненным циклом. RBAC, Policy и теги наследуются сверху вниз.</p>
+          <p>В StudioPass одна подписка и одна группа <code>rg-studiopass-dev</code>: всё окружение создаётся и удаляется целиком.</p>
+        </div>
+      </details>
+
+      <details class="qa">
+        <summary>Как контролировать расходы в Azure?</summary>
+        <div class="answer">
+          <p>Бюджеты с оповещениями (обязательно с forecasted, а не только actual), теги для разбивки в Cost analysis, Advisor, Azure Policy для запрета дорогих SKU. Можно автоматически реагировать через action group: Function или Logic App останавливает ресурсы. Важно понимать, что бюджет ничего не выключает сам, а данные о затратах приходят с задержкой.</p>
+          <p>В StudioPass, кроме бюджета на подписку, дорогие ресурсы спрятаны за флагами <code>enableXxx</code> в Bicep, и в каждом уроке есть уборка.</p>
+        </div>
+      </details>
+
+      <details class="qa">
+        <summary>Что такое Azure Resource Manager?</summary>
+        <div class="answer">
+          <p>Единый слой управления Azure. Все клиенты (портал, CLI, PowerShell, Bicep, SDK) вызывают один REST API ARM. ARM выполняет аутентификацию через Entra ID, проверку RBAC и Azure Policy, пишет журнал Activity Log и передаёт запрос нужному resource provider. Поэтому результат одинаков, каким бы клиентом ты ни пользовался, а права и политики действуют везде.</p>
+        </div>
+      </details>
+
+      <details class="qa">
+        <summary>Что такое resource provider и почему деплой может упасть с MissingSubscriptionRegistration?</summary>
+        <div class="answer">
+          <p>Resource provider — сервис за ARM, который управляет своими типами ресурсов (<code>Microsoft.Web/sites</code>, <code>Microsoft.ServiceBus/namespaces</code>). Чтобы создавать его ресурсы, provider должен быть зарегистрирован в подписке. Портал и ARM-деплой часто регистрируют его сами, но не всегда: например, если provider нужен косвенно или у identity в CI нет прав на регистрацию. Мы регистрируем все нужные providers явно в уроке 0.</p>
+        </div>
+      </details>
+
+      <details class="qa">
+        <summary>Что значит, что ARM-деплой идемпотентен?</summary>
+        <div class="answer">
+          <p>Повторный деплой того же шаблона приводит к тому же результату. Если ресурс уже соответствует описанию, ничего не меняется. Если отличается — приводится к описанию. Если ресурса нет — создаётся. Поэтому Bicep можно запускать сколько угодно раз, в отличие от скрипта из <code>az ... create</code>. Режим <code>Incremental</code> (по умолчанию) не трогает ресурсы, которых нет в шаблоне, а <code>Complete</code> удаляет их. В StudioPass мы используем Incremental: так делает azd.</p>
+        </div>
+      </details>
+
+      <details class="qa">
+        <summary>Почему Owner подписки может получить 403 при чтении сообщения из Service Bus или блоба?</summary>
+        <div class="answer">
+          <p>Owner и Contributor — роли <strong>control plane</strong>: управлять ресурсом (создать очередь, поменять настройки). Доступ к <strong>данным</strong> (отправить сообщение, прочитать блоб) даётся отдельными ролями data plane: Azure Service Bus Data Sender/Receiver, Storage Blob Data Reader/Contributor. Раньше control plane давал доступ к данным косвенно, через ключи и connection strings, но мы ключами не пользуемся. В StudioPass эти роли разработчику выдаёт Bicep, и мы увидим это на практике в уроке 1.</p>
+        </div>
+      </details>
+
+      <details class="qa">
+        <summary>Как выбрать регион для проекта?</summary>
+        <div class="answer">
+          <p>Нужно учесть доступность сервисов и планов (Flex Consumption есть не везде, проверяем <code>az functionapp list-flexconsumption-locations</code>), близость к пользователям, требования к размещению данных (GDPR), наличие availability zones, если они нужны, и цену. Все взаимодействующие ресурсы держим в одном регионе, чтобы не платить за межрегиональный трафик и не терять в задержках.</p>
+        </div>
+      </details>
+
+      <details class="qa">
+        <summary>Можно ли перенести ресурс в другую resource group или подписку?</summary>
+        <div class="answer">
+          <p>Да, через <code>az resource move</code> или в портале. Но не все типы ресурсов это поддерживают, ресурсы на время переноса блокируются для изменений, а resource ID меняется. Значит, ломаются ссылки на ресурс: RBAC-назначения на старый scope, диагностические настройки, ссылки в других ресурсах и в IaC. Поэтому структуру групп продумывают заранее.</p>
+        </div>
+      </details>
+    </section>
+
+    <section id="cleanup">
+      <h2>10. Уборка и стоимость<a class="anchor" href="#cleanup">#</a></h2>
+      <table>
+        <thead><tr><th>Что создали</th><th>Цена</th><th>Что делать после урока</th></tr></thead>
+        <tbody>
+          <tr><td>Resource group</td><td>Бесплатно</td><td>Оставить</td></tr>
+          <tr><td>Регистрация providers</td><td>Бесплатно</td><td>Оставить</td></tr>
+          <tr><td>Budget</td><td>Бесплатно</td><td>Оставить на весь курс</td></tr>
+        </tbody>
+      </table>
+      <p>Платных ресурсов в этом уроке нет.</p>
+    </section>
+
+    <section id="links">
+      <h2>11. Ссылки<a class="anchor" href="#links">#</a></h2>
+      <ul>
+        <li><a href="https://learn.microsoft.com/azure/azure-resource-manager/management/overview">Azure Resource Manager: обзор и иерархия scope</a></li>
+        <li><a href="https://learn.microsoft.com/azure/governance/management-groups/overview">Management groups</a></li>
+        <li><a href="https://learn.microsoft.com/azure/azure-resource-manager/management/resource-providers-and-types">Resource providers and types</a></li>
+        <li><a href="https://learn.microsoft.com/azure/azure-resource-manager/management/move-support-resources">Move operation support for resources</a></li>
+        <li><a href="https://learn.microsoft.com/azure/cost-management-billing/costs/tutorial-acm-create-budgets">Create and manage budgets</a></li>
+        <li><a href="https://learn.microsoft.com/azure/azure-functions/flex-consumption-plan">Azure Functions Flex Consumption plan</a></li>
+        <li><a href="https://learn.microsoft.com/azure/azure-resource-manager/bicep/overview">What is Bicep?</a></li>
+        <li><a href="https://learn.microsoft.com/azure/azure-resource-manager/templates/deployment-modes">ARM deployment modes (Incremental / Complete)</a></li>
+        <li><a href="https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd">Install azd</a></li>
+      </ul>
+    </section>
+
+    <nav class="pager" aria-label="Навигация по урокам">
+      <span class="disabled">← начало курса</span>
+      <a href="lesson-01.html">Урок 1. Фундамент →</a>
+    </nav>
+  </main>
+</div>
+
+<script>
+  hljs.highlightAll();
+
+  // Highlight the TOC entry of the section currently in view
+  const links = new Map([...document.querySelectorAll('nav.toc a')].map(a => [a.getAttribute('href').slice(1), a]));
+  const observer = new IntersectionObserver(entries => {
+    for (const e of entries) {
+      if (e.isIntersecting) {
+        links.forEach(a => a.classList.remove('active'));
+        links.get(e.target.id)?.classList.add('active');
+      }
+    }
+  }, { rootMargin: '0px 0px -70% 0px' });
+  document.querySelectorAll('main > section[id]').forEach(s => observer.observe(s));
+</script>
+
+<!-- Diagrams: Mermaid, pinned version, theme follows the system color scheme -->
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs';
+  const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  mermaid.initialize({ startOnLoad: true, theme: dark ? 'dark' : 'neutral', securityLevel: 'strict' });
+</script>
+</body>
+</html>
