@@ -432,7 +432,28 @@ done</code></pre>
           <li>Alerts: Actual 50%, Actual 80%, Actual 100%, <strong>Forecasted 100%</strong>. Получатель — твой e-mail.</li>
         </ol>
         <p>Заодно открой <strong>Cost Management → Cost analysis</strong> и посмотри, как группировать затраты по resource group, сервису и тегу <code>project</code>.</p>
-        <p class="check"><code>az consumption budget list -o table</code> показывает <code>budget-studiopass</code> (команда в preview, предупреждение — норма).</p>
+        <p><strong>Через CLI.</strong> У <code>az consumption budget create</code> нет параметра для оповещений, поэтому бюджет на подписку с оповещениями создаём через <code>az rest</code>: это прямой вызов REST API Resource Manager, тот же запрос, что отправляет портал.</p>
+        <pre><code class="language-bash">SUB_ID=$(az account show --query id -o tsv)
+EMAIL=$(az account show --query user.name -o tsv)   # replace if it's not a mailbox
+
+az rest --method put \
+  --url "https://management.azure.com/subscriptions/$SUB_ID/providers/Microsoft.Consumption/budgets/budget-studiopass?api-version=2021-10-01" \
+  --body @- &lt;&lt;EOF
+{
+  "properties": {
+    "category": "Cost", "amount": 30, "timeGrain": "Monthly",
+    "timePeriod": { "startDate": "2026-12-01T00:00:00Z" },
+    "notifications": {
+      "actual_50":      { "enabled": true, "operator": "GreaterThan", "threshold": 50,  "thresholdType": "Actual",     "contactEmails": ["$EMAIL"] },
+      "actual_80":      { "enabled": true, "operator": "GreaterThan", "threshold": 80,  "thresholdType": "Actual",     "contactEmails": ["$EMAIL"] },
+      "actual_100":     { "enabled": true, "operator": "GreaterThan", "threshold": 100, "thresholdType": "Actual",     "contactEmails": ["$EMAIL"] },
+      "forecasted_100": { "enabled": true, "operator": "GreaterThan", "threshold": 100, "thresholdType": "Forecasted", "contactEmails": ["$EMAIL"] }
+    }
+  }
+}
+EOF</code></pre>
+        <p>Начальная дата — первое число месяца. Конечная дата по умолчанию — через 10 лет. Валюта берётся из billing account.</p>
+        <p class="check"><code>az consumption budget list -o table</code> показывает <code>budget-studiopass</code> (команда в preview, предупреждение — норма), а в портале у бюджета 4 оповещения.</p>
       </div>
 
       <div class="step" id="step-7">
@@ -443,15 +464,6 @@ gh repo create studiopass --private --source . --remote origin --push</code></pr
         <p class="check"><code>git remote -v</code> показывает origin, на GitHub видны коммиты.</p>
       </div>
 
-      <div class="step" id="step-8">
-        <h3>Шаг 8. Telegram-бот</h3>
-        <p class="goal">Цель: токен бота понадобится в уроке 5. Получаем его заранее, потому что это ручная операция.</p>
-        <ol>
-          <li>В Telegram: <code>@BotFather</code> → <code>/newbot</code> → имя и username бота.</li>
-          <li>Токен сохраняем в менеджер паролей. <strong>Не в репозиторий, не в <code>.env</code>, не в заметки.</strong> В уроке 5 он попадёт в Key Vault.</li>
-        </ol>
-        <p class="check">Бот находится поиском в Telegram.</p>
-      </div>
     </section>
 
     <section id="pitfalls">
@@ -461,7 +473,6 @@ gh repo create studiopass --private --source . --remote origin --push</code></pr
         <li><strong>Неправильная подписка.</strong> <code>az login</code> выбирает подписку по умолчанию, и при нескольких подписках ресурсы могут уехать не туда. Проверяй <code>az account show</code> перед каждым уроком.</li>
         <li><strong>Регион без Flex Consumption.</strong> Ошибка всплывёт только в уроке 2, когда группа и половина ресурсов уже будут в этом регионе. Поэтому регион проверяем командой сейчас (шаг 3).</li>
         <li><strong>Бюджет «не сработал»</strong> — данные о затратах приходят с задержкой. Первое письмо может прийти через сутки после траты.</li>
-        <li><strong>Токен бота попал в git</strong> — считать его скомпрометированным: отозвать в BotFather (<code>/revoke</code>) и выпустить новый. Удалить токен из истории git мало: он уже мог утечь.</li>
       </ul>
     </section>
 
@@ -484,7 +495,7 @@ gh repo create studiopass --private --source . --remote origin --push</code></pr
         <li>Все providers из шага 4 в статусе <code>Registered</code>.</li>
         <li>Есть <code>rg-studiopass-dev</code> в выбранном регионе с тегами.</li>
         <li>Бюджет <code>budget-studiopass</code> на подписку с 4 оповещениями.</li>
-        <li>Репозиторий на GitHub (private), токен бота сохранён вне репозитория.</li>
+        <li>Репозиторий на GitHub (private).</li>
       </ul>
     </section>
 

@@ -57,7 +57,6 @@ flowchart LR
 - Регистрация resource providers (`Microsoft.App`, `Microsoft.DocumentDB`, `Microsoft.ServiceBus`, `Microsoft.EventGrid` и другие).
 - Инструменты: .NET 10 SDK, Azure CLI, Azure Developer CLI (`azd`), Azure Functions Core Tools v4, Docker Desktop, Bicep, Node.js LTS, .NET Aspire workload/templates, Python 3.12 (для урока 12), VS Code или Rider с расширениями Azure.
 - GitHub-репозиторий `studiopass`, `CLAUDE.md` и эта спецификация в `docs/`.
-- Telegram-бот через BotFather (токен понадобится в уроке 5).
 
 **Темы:** подписки, resource groups, resource providers, Cost Management, регионы (проверить, где есть Flex Consumption).
 
@@ -215,6 +214,7 @@ flowchart LR
   - **Table Storage** как inbox (дедупликация по `messageId`) через **Table input/output bindings**;
   - **Timer trigger**: в 18:00 напоминания о занятиях на завтра;
   - токен бота — из Key Vault.
+- Telegram-бот через BotFather (первый шаг урока; токен сразу в Key Vault). Если Telegram не нужен — замена на e-mail через Azure Communication Services, архитектура та же.
 - Привязка Telegram-аккаунта ученика (команда `/start <код>` в боте).
 - Dead-letter Event Grid в blob-контейнер.
 
