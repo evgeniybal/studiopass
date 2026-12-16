@@ -486,3 +486,6 @@ $RECYCLE.BIN/
 
 # Claude Code session notes
 .remember/
+
+# Playwright MCP screenshots and logs
+.playwright-mcp/

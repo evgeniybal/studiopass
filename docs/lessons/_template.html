@@ -140,6 +140,40 @@
   nav.pager { display: flex; justify-content: space-between; gap: 1rem; margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--border); }
   nav.pager a { text-decoration: none; }
   nav.pager .disabled { color: var(--fg-muted); }
+
+  /* --- Collapsible table of contents --- */
+  .layout { padding-top: 3.25rem; }
+  .sidebar-toggle {
+    position: fixed; top: .75rem; left: .75rem; z-index: 20;
+    border: 1px solid var(--border); background: var(--bg-soft); color: var(--fg);
+    border-radius: 6px; padding: .25rem .6rem; font-size: 1rem; line-height: 1.4; cursor: pointer;
+  }
+  .sidebar-toggle:hover { border-color: var(--accent); color: var(--accent); }
+  body.toc-hidden nav.toc { display: none; }
+  body.toc-hidden .layout { grid-template-columns: minmax(0, 1fr); max-width: calc(75ch + 6rem); }
+
+  /* --- Fullscreen diagrams and images --- */
+  .mermaid[data-processed], main img { position: relative; cursor: zoom-in; }
+  .mermaid[data-processed]::after {
+    content: "⤢"; position: absolute; top: .4rem; right: .6rem;
+    color: var(--fg-muted); font-size: 1.1rem; opacity: .5; pointer-events: none;
+  }
+  .mermaid[data-processed]:hover::after { opacity: 1; color: var(--accent); }
+  .zoom-overlay {
+    position: fixed; inset: 0; z-index: 100; background: var(--bg);
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+    cursor: grab; touch-action: none;
+  }
+  .zoom-overlay.dragging { cursor: grabbing; }
+  .zoom-stage { width: 96vw; height: 88vh; transform-origin: 0 0; display: flex; align-items: center; justify-content: center; }
+  .zoom-stage > svg, .zoom-stage > img { width: 100%; height: 100%; max-width: none !important; object-fit: contain; }
+  .zoom-toolbar { position: fixed; top: .75rem; right: .75rem; display: flex; gap: .4rem; z-index: 101; }
+  .zoom-toolbar button {
+    border: 1px solid var(--border); background: var(--bg-soft); color: var(--fg);
+    border-radius: 6px; padding: .25rem .6rem; font-size: 1rem; cursor: pointer;
+  }
+  .zoom-toolbar button:hover { border-color: var(--accent); color: var(--accent); }
+  .zoom-hint { position: fixed; bottom: .75rem; left: 50%; transform: translateX(-50%); max-width: 90vw; text-align: center; color: var(--fg-muted); font-size: .85rem; z-index: 101; }
 </style>
 </head>
 <body>
@@ -311,6 +345,123 @@ sequenceDiagram
   import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs';
   const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
   mermaid.initialize({ startOnLoad: true, theme: dark ? 'dark' : 'neutral', securityLevel: 'strict' });
+</script>
+
+<script>
+  // Collapsible table of contents (state remembered across lessons)
+  (() => {
+    const KEY = 'studiopass.tocHidden';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sidebar-toggle';
+    const apply = hidden => {
+      document.body.classList.toggle('toc-hidden', hidden);
+      btn.textContent = hidden ? '☰' : '⟨';
+      btn.title = (hidden ? 'Показать' : 'Скрыть') + ' оглавление (клавиша \\)';
+      btn.setAttribute('aria-expanded', String(!hidden));
+    };
+    apply(localStorage.getItem(KEY) === '1');
+    btn.addEventListener('click', () => {
+      const hidden = !document.body.classList.contains('toc-hidden');
+      localStorage.setItem(KEY, hidden ? '1' : '0');
+      apply(hidden);
+    });
+    document.body.prepend(btn);
+    document.addEventListener('keydown', e => {
+      if (e.key === '\\' && !e.target.closest('input, textarea, [contenteditable]')) btn.click();
+    });
+  })();
+
+  // Fullscreen viewer for diagrams and images: wheel = zoom, drag = pan, double click = reset, Esc = close
+  (() => {
+    const open = source => {
+      const overlay = document.createElement('div');
+      overlay.className = 'zoom-overlay';
+      const stage = document.createElement('div');
+      stage.className = 'zoom-stage';
+      const clone = source.cloneNode(true);
+      if (clone.tagName.toLowerCase() === 'svg') {
+        clone.removeAttribute('style');            // drop Mermaid's max-width so it can grow
+        clone.setAttribute('width', '100%');
+        clone.setAttribute('height', '100%');
+      }
+      stage.append(clone);
+
+      const toolbar = document.createElement('div');
+      toolbar.className = 'zoom-toolbar';
+      const mk = (text, title, fn) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = text; b.title = title;
+        b.addEventListener('click', e => { e.stopPropagation(); fn(); });
+        toolbar.append(b);
+      };
+      const hint = document.createElement('div');
+      hint.className = 'zoom-hint';
+      hint.textContent = 'Колесо — масштаб · перетаскивание — сдвиг · двойной клик — сброс · Esc — закрыть';
+
+      let s = 1, x = 0, y = 0, drag = null;
+      const update = () => { stage.style.transform = `translate(${x}px, ${y}px) scale(${s})`; };
+      const zoomAt = (k, cx, cy) => {
+        const r = stage.getBoundingClientRect();
+        const ns = Math.min(10, Math.max(0.3, s * k));
+        const px = cx - r.left, py = cy - r.top;   // cursor position inside the scaled stage
+        x -= px * (ns / s - 1);
+        y -= py * (ns / s - 1);
+        s = ns;
+        update();
+      };
+      const reset = () => { s = 1; x = 0; y = 0; update(); };
+      const close = () => {
+        if (document.fullscreenElement) document.exitFullscreen();
+        overlay.remove();
+        document.removeEventListener('keydown', onKey);
+        document.body.style.overflow = '';
+      };
+      const onKey = e => {
+        if (e.key === 'Escape') close();
+        if (e.key === '+' || e.key === '=') zoomAt(1.25, innerWidth / 2, innerHeight / 2);
+        if (e.key === '-') zoomAt(1 / 1.25, innerWidth / 2, innerHeight / 2);
+        if (e.key === '0') reset();
+      };
+
+      mk('＋', 'Увеличить (+)', () => zoomAt(1.25, innerWidth / 2, innerHeight / 2));
+      mk('－', 'Уменьшить (-)', () => zoomAt(1 / 1.25, innerWidth / 2, innerHeight / 2));
+      mk('⟲', 'Сбросить (0)', reset);
+      mk('⛶', 'Полноэкранный режим браузера', () =>
+        document.fullscreenElement ? document.exitFullscreen() : overlay.requestFullscreen?.());
+      mk('✕', 'Закрыть (Esc)', close);
+
+      overlay.addEventListener('wheel', e => {
+        e.preventDefault();
+        zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY);
+      }, { passive: false });
+      overlay.addEventListener('pointerdown', e => {
+        if (e.target.closest('.zoom-toolbar')) return;
+        drag = { dx: e.clientX - x, dy: e.clientY - y };
+        overlay.classList.add('dragging');
+        overlay.setPointerCapture(e.pointerId);
+      });
+      overlay.addEventListener('pointermove', e => {
+        if (!drag) return;
+        x = e.clientX - drag.dx; y = e.clientY - drag.dy; update();
+      });
+      overlay.addEventListener('pointerup', () => { drag = null; overlay.classList.remove('dragging'); });
+      overlay.addEventListener('dblclick', reset);
+      document.addEventListener('keydown', onKey);
+
+      overlay.append(stage, toolbar, hint);
+      document.body.append(overlay);
+      document.body.style.overflow = 'hidden';
+    };
+
+    // Event delegation: works for Mermaid diagrams rendered later, too
+    document.addEventListener('click', e => {
+      const diagram = e.target.closest('.mermaid[data-processed]');
+      const img = e.target.closest('main img');
+      if (diagram) { const svg = diagram.querySelector('svg'); if (svg) open(svg); }
+      else if (img) open(img);
+    });
+  })();
 </script>
 </body>
 </html>
