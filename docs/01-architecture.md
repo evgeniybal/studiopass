@@ -59,7 +59,7 @@
 | NFR-5 | Видео и фото **дешево хранить годами** | Тиры Blob, lifecycle policies, Archive |
 | NFR-6 | **Никаких секретов в коде и конфиге** | Managed Identity, Key Vault, ротация |
 | NFR-7 | Любой запрос можно **отследить через все сервисы** | OpenTelemetry, сквозной `traceparent` в сообщениях |
-| NFR-8 | Вся инфраструктура **воспроизводима одной командой** | Bicep + `azd up` |
+| NFR-8 | Вся инфраструктура **воспроизводима одной командой** и удаляется одной командой | Bicep + deployment stacks (`scripts/infra-deploy.sh` / `infra-destroy.sh`), ADR-0001 |
 | NFR-9 | **Бюджет** учебного проекта — десятки евро в месяц, а не сотни | Serverless и бесплатные тиры; дорогие ресурсы только на время урока |
 
 ---
@@ -601,19 +601,21 @@ sequenceDiagram
 
 | Identity | Роль | Scope |
 |---|---|---|
+| `id-web` | Key Vault Secrets User; App Configuration Data Reader | Key Vault; App Configuration |
 | `id-catalog` | Cosmos DB Built-in Data Contributor; EventGrid Data Sender | контейнеры `activities`, `leases`; топик `egt-studiopass` |
 | `id-booking` | Cosmos DB Built-in Data Contributor; Azure Service Bus Data Sender/Receiver | контейнеры `booking`, `my-bookings`, `leases`; очереди и топик |
 | `id-payments` | Service Bus Data Sender/Receiver; SQL (Entra-пользователь в БД) | `payment-commands`, топик; БД `payments` |
 | `id-media` | Storage Blob Data Contributor; **Storage Blob Delegator**; Cosmos DB Built-in Data Contributor; EventGrid Data Sender | аккаунт `stmedia` (для user delegation SAS); контейнер `media`; топик `egt-studiopass` |
 | `id-ticketing` | Storage Blob Data Contributor; Cosmos DB Built-in Data Contributor; Azure Service Bus Data Sender/Receiver; Azure Event Hubs Data Sender/Receiver; SignalR App Server | `tickets`; контейнеры `attendance`, `leases`; подписка `ticketing` и топик; `door-scans`; SignalR |
 | `id-notify` | Azure Service Bus Data Receiver; Storage Queue Data Message Sender и Message Processor; Storage Table Data Contributor; Key Vault Secrets User | очередь `notify-ingest`; очередь `notifications`; таблица; секрет `telegram-bot-token` |
-| `id-github` (федеративная, OIDC) | Contributor + User Access Administrator (с условием) | resource group |
+| `id-studiopass-github-dev`, `id-studiopass-github-prod` (federated credentials для GitHub environment, OIDC; создаёт платформа) | Contributor + Role Based Access Control Administrator (с условием: только роли из списка workload) | resource group своего окружения |
+| Разработчик (`az login`) | Data-plane роли тех же сервисов, что у identity сервисов | **только dev**; в prod у людей доступа к данным нет |
 
 Таблица — минимальный набор, а не исчерпывающий. Точные имена ролей проверяем по Microsoft Learn, когда пишем Bicep каждого урока.
 
 ### Секреты и конфигурация
 
-- **Key Vault**: `telegram-bot-token`, `fakepay-hmac`, ключи FakePay. RBAC-модель доступа, не access policies. В dev: soft delete с минимальным retention (7 дней), **purge protection выключена**. Purge protection нельзя выключить после включения, и пока она включена, удалённый vault нельзя очистить: `azd down --purge` не сработает, а имя vault (оно глобально уникально) будет занято до конца retention. В проде purge protection обязательна.
+- **Key Vault**: `telegram-bot-token`, `fakepay-hmac`, ключи FakePay. RBAC-модель доступа, не access policies. В dev: soft delete с минимальным retention (7 дней), **purge protection выключена**. Purge protection нельзя выключить после включения, и пока она включена, удалённый vault нельзя очистить: удаление окружения (`scripts/infra-destroy.sh`: удаление стека + purge) не сработает, а имя vault (оно глобально уникально) будет занято до конца retention. В проде purge protection обязательна.
 - **Key Vault references** в App Service и Functions: `@Microsoft.KeyVault(SecretUri=...)`.
 - **App Configuration**: настройки (`Booking:HoldMinutes=15`), **feature flags** (`Booking.SagaMode`, `Web.NewCheckoutPage`), dynamic refresh через sentinel-ключ. Ссылки из App Configuration на секреты Key Vault.
 - **Ротация**: сценарий E.
@@ -643,12 +645,19 @@ sequenceDiagram
 ```text
 studiopass/
 ├── CLAUDE.md                     # инструкции для Claude Code
-├── azure.yaml                    # azd: сервисы и хуки
+├── Continuation.md               # где остановились, что дальше
+├── bicepconfig.json              # линтер Bicep: правила как ошибки
 ├── docs/                         # эта спецификация + уроки
+│   ├── adr/                      # архитектурные решения (ADR)
 │   └── lessons/                  # HTML-уроки туториала
-├── infra/                        # Bicep
-│   ├── main.bicep
-│   └── modules/                  # cosmos, servicebus, storage, functions, aca, apim, ...
+├── infra/                        # Bicep (ADR-0001)
+│   ├── platform/                 # scope: подписка — RG окружений, Azure Policy, бюджет, CI identities
+│   │   └── main.bicep
+│   ├── workload/                 # scope: resource group — все ресурсы StudioPass (deployment stack)
+│   │   ├── main.bicep
+│   │   └── env/                  # dev.bicepparam, prod.bicepparam
+│   └── modules/                  # свои модули: monitoring, keyvault, appconfig, web, cosmos, servicebus, ...
+├── scripts/                      # те же команды, что в CI: platform-deploy, infra-whatif/deploy/destroy, app-deploy
 ├── src/
 │   ├── StudioPass.AppHost/       # .NET Aspire: локальная оркестрация
 │   ├── StudioPass.ServiceDefaults/  # OpenTelemetry, resilience, health checks
@@ -671,18 +680,32 @@ studiopass/
 
 ### Окружения и деплой
 
-- **Одно окружение `dev`** в регионе **Germany West Central** (`germanywestcentral`): есть Flex Consumption (проверено `az functionapp list-flexconsumption-locations`, 2026-12-10), близко к разработчику — важно, потому что локальный код работает с настоящими ресурсами в Azure.
-- **Bicep + `azd`**: `azd up` поднимает всё с нуля, `azd down --purge` удаляет. Модули включаются флагами (`enableEventHubs`, `enableRedis`, `enableAks`), чтобы дорогие ресурсы жили только во время урока.
-- **Aspire — только для локальной разработки** (оркестрация сервисов и эмуляторов, дашборд OpenTelemetry, интеграционные тесты). В `azure.yaml` перечислены сервисы по отдельности (`host: function` / `appservice` / `containerapp`), а не `AppHost`: иначе `azd` сгенерирует инфраструктуру из модели Aspire, и наши Bicep-модули в `infra/` перестанут быть источником правды. Деплой через Aspire в Container Apps — отдельный эксперимент после урока 13 (см. план уроков).
-- **GitHub Actions** с **OIDC** (федеративные учётные данные, без секретов): build → тесты (эмуляторы) → `azd provision` → `azd deploy`.
+Подход — максимально корпоративный; решение и альтернативы — в [ADR-0001](adr/0001-infrastructure-delivery.md).
+
+- **Регион** — Germany West Central (`germanywestcentral`, код `gwc`): есть Flex Consumption (проверено `az functionapp list-flexconsumption-locations`, 2026-12-10), близко к разработчику — важно, потому что локальный код работает с настоящими ресурсами в Azure.
+- **Платформа и workload** (как в Azure Landing Zones):
+  - *Platform* (`infra/platform/`, scope — подписка, `az stack sub create`, деплоит человек с правами Owner, редко): resource groups `rg-studiopass-dev-gwc-01` и `rg-studiopass-prod-gwc-01`, назначения Azure Policy, бюджет, удостоверения CI с federated credentials и ролями на свою группу.
+  - *Workload* (`infra/workload/`, scope — resource group): все ресурсы StudioPass, **deployment stack** `az stack group create --action-on-unmanage deleteAll`. Ресурс, убранный из Bicep, удаляется из Azure. Удаление окружения — `az stack group delete --action-on-unmanage deleteAll` + purge Key Vault; resource group остаётся.
+- **Окружения**: `dev` — постоянно, без deny settings (можно исследовать руками). `prod` — тот же Bicep с `prod.bicepparam`, поднимается из pipeline по запросу с approval, deny settings `denyWriteAndDelete` (ручные изменения запрещены, CI в исключениях), после проверки удаляется.
+- **Именование по CAF**: `<тип>-<workload>-<env>-<регион>-<номер>`: `rg-studiopass-dev-gwc-01`, `log-studiopass-dev-gwc-01`, `app-studiopass-web-dev-gwc-01`. Код `sp` для имён с ограничением длины (`kv-sp-dev-gwc-…`); для глобально уникальных имён — 4 символа `uniqueString(subscription().id, env)` вместо номера.
+- **Теги** (обязательны, проверяются Azure Policy на resource groups): `workload=studiopass`, `environment`, `owner`, `costCenter=learning`, `managedBy=bicep`, `repo`.
+- **Azure Policy** (встроенные, назначает платформа): разрешённые регионы; обязательные теги на resource groups; Key Vault только с RBAC; Storage без shared key. Регионы и теги — `Deny`, остальное на старте — `Audit`.
+- **Флаги** для дорогих ресурсов в `.bicepparam`: `enableEventHubs`, `enableRedis`, `enableAks` и т.д. — ресурс живёт только во время урока.
+- **CI/CD — GitHub Actions + OIDC** (без секретов, репозиторий публичный):
+  - `ci.yml` на pull request: сборка, тесты (эмуляторы), `bicep lint`, stack what-if — комментарием в PR;
+  - `cd.yml` после merge в `main`: стек dev → деплой приложений (zip / образы) → smoke-тест; prod — `workflow_dispatch` + GitHub environment `prod` с обязательным подтверждением;
+  - ветка `main` защищена: только через PR, обязательные проверки;
+  - сборка один раз, артефакт переиспользуется для всех окружений.
+- **Локально** — те же команды в `scripts/`. azd не используем.
+- **Aspire — только для локальной разработки** (оркестрация сервисов, дашборд OpenTelemetry, интеграционные тесты). Деплой через Aspire в Container Apps — отдельный эксперимент после урока 13 (см. план уроков).
 - **ACR Tasks**: образы Payments, FakePay, Reports, Assistant собираются в облаке (`az acr build`), без локального Docker в CI.
 - **App Service slots**: деплой BFF в `staging` → smoke-тест → **swap** в production.
 - **Container Apps revisions**: новая версия Payments получает 20% трафика → проверка метрик → 100%.
 
 ### Локальная разработка
 
-- **По умолчанию локальный код работает с настоящими dev-ресурсами в Azure** (`rg-studiopass-dev`). Цель проекта — понять Azure, поэтому всё, что делает код на ноутбуке, должно быть видно в портале: сообщения в очередях и подписках Service Bus (Service Bus Explorer), документы в Cosmos DB (Data Explorer), блобы, метрики.
-- **.NET Aspire AppHost** поднимает сервисы и передаёт им адреса dev-ресурсов (endpoint, без ключей). Аутентификация — `DefaultAzureCredential`: локально это `az login` разработчика. Data-plane роли разработчику (Service Bus Data Sender/Receiver, Cosmos DB Built-in Data Contributor, Storage Blob Data Contributor и т.д.) выдаёт Bicep, параметр `developerPrincipalId`, а не руками в портале.
+- **По умолчанию локальный код работает с настоящими dev-ресурсами в Azure** (`rg-studiopass-dev-gwc-01`). Цель проекта — понять Azure, поэтому всё, что делает код на ноутбуке, должно быть видно в портале: сообщения в очередях и подписках Service Bus (Service Bus Explorer), документы в Cosmos DB (Data Explorer), блобы, метрики.
+- **.NET Aspire AppHost** поднимает сервисы и передаёт им адреса dev-ресурсов (endpoint, без ключей). Аутентификация — `DefaultAzureCredential`: локально это `az login` разработчика. Data-plane роли разработчику (Service Bus Data Sender/Receiver, Cosmos DB Built-in Data Contributor, Storage Blob Data Contributor и т.д.) выдаёт Bicep (параметр `developerPrincipalId` в `dev.bicepparam`), а не руками в портале. В prod такого параметра нет.
 - **Эмуляторы** (Azurite, Cosmos DB, Service Bus, Event Hubs, Redis, SQL Server) — для автоматических интеграционных тестов и работы без интернета. Режим переключается в AppHost (например, `--use-emulators`).
 - **Сначала портал, потом код**: каждый новый ресурс сначала создаём и разбираем в портале руками, затем описываем в Bicep, а ручной ресурс удаляем.
 - Aspire Dashboard показывает логи, трассы и метрики локально — те же OpenTelemetry-данные, что потом уйдут в Application Insights.
