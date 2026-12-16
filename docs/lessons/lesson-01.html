@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Урок 1. Фундамент: каркас, IaC, первый деплой — StudioPass</title>
+<title>Урок 1. Фундамент: платформа, процесс доставки, первый сервис — StudioPass</title>
 
 <!-- Code highlighting: highlight.js, pinned version, theme follows the system color scheme -->
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github.min.css" media="(prefers-color-scheme: light)">
@@ -152,7 +152,8 @@
       <li><a href="#business">2. Бизнес-задача</a></li>
       <li><a href="#theory">3. Теория</a></li>
       <li><a href="#build">4. Что строим</a></li>
-      <li><a href="#steps">5. Шаги</a></li>
+      <li><a href="#steps-a">5A. Шаги: платформа и pipeline</a></li>
+      <li><a href="#steps-b">5B. Шаги: первый сервис</a></li>
       <li><a href="#pitfalls">6. Типичные ошибки</a></li>
       <li><a href="#learning">7. Учебная избыточность</a></li>
       <li><a href="#done">8. Проверка результата</a></li>
@@ -165,253 +166,325 @@
   <main>
     <header class="lesson-header">
       <p class="kicker">StudioPass · туториал по Azure · урок 1 из 13</p>
-      <h1>Фундамент: каркас, IaC, первый деплой</h1>
-      <p>В этом уроке появляется первый работающий кусок системы: сайт «StudioPass скоро откроется» на App Service. Сам сайт тривиальный. Важно всё, что вокруг него: приложение читает настройку из App Configuration и секрет из Key Vault <strong>без единого пароля</strong>, через managed identity. Инфраструктура описана в Bicep, телеметрия идёт в Application Insights, а каждый push в <code>main</code> выкатывается через GitHub Actions, тоже без секретов. Этот каркас будет повторяться во всех следующих уроках.</p>
+      <h1>Фундамент: платформа, процесс доставки, первый сервис</h1>
+      <p>В этом уроке появляется первый работающий кусок системы — сайт «StudioPass скоро откроется» на App Service. Сам сайт тривиальный. Важно всё вокруг него, и сделано оно так, как в компании: инфраструктура разделена на <strong>платформу</strong> и <strong>workload</strong>; Azure Policy не пускает ресурсы без тегов и в чужие регионы; окружение создаётся и удаляется одним <strong>deployment stack</strong>; любое изменение идёт через pull request с предпросмотром, автоматически в dev и после подтверждения в prod; приложение читает настройки и секреты <strong>без единого пароля</strong>. Решение и альтернативы — в <a href="../adr/0001-infrastructure-delivery.md">ADR-0001</a>.</p>
+      <p>Урок в двух частях: <strong>A</strong> — платформа и pipeline, <strong>B</strong> — первый сервис. Каждая часть заканчивается работающим результатом.</p>
     </header>
 
     <section id="where">
       <h2>1. Где мы сейчас<a class="anchor" href="#where">#</a></h2>
-      <p>После урока 0 есть подписка с бюджетом 30 € и зарегистрированными providers, пустая группа <code>rg-studiopass-dev</code> в <code>germanywestcentral</code>, инструменты (az, azd, Bicep, func, .NET 10) и приватный репозиторий на GitHub, где лежит только документация.</p>
+      <p>После урока 0: подписка с бюджетом 30 € и зарегистрированными providers, регион <code>germanywestcentral</code>, инструменты, публичный репозиторий <code>evgeniybal/studiopass</code>. В репозитории — документация и каркас решения (шаг A1 ниже уже сделан). В Azure — пустая группа <code>rg-studiopass-dev</code>, созданная руками в уроке 0; в этом уроке её заменит группа, созданная платформенным слоем.</p>
       <pre class="mermaid">
 flowchart LR
-    Dev["Твоя машина"] -- "az login" --> Sub
+    Dev["Твоя машина"] -- "az login (MFA)" --> Sub
     subgraph Sub["Subscription (budget 30 €)"]
-      RG["rg-studiopass-dev<br/>(пустая)"]
+      RG["rg-studiopass-dev<br/>(пустая, создана руками)"]
     end
-    Repo["GitHub: studiopass<br/>(только docs)"]
+    Repo["GitHub: studiopass (public)<br/>docs + каркас .NET"]
       </pre>
     </section>
 
     <section id="business">
       <h2>2. Бизнес-задача урока<a class="anchor" href="#business">#</a></h2>
-      <p>Школе нужен сайт. Пока это пустая страница «StudioPass скоро откроется». Но выкатываться она должна так же, как будет выкатываться вся будущая система:</p>
+      <p>Школе нужен сайт. Пока это пустая страница «StudioPass скоро откроется». Но выкатываться она должна так же, как будет выкатываться вся будущая система и как это делают в компании:</p>
       <ul>
-        <li><strong>из кода</strong>: инфраструктура в Bicep, а не набор кликов в портале, который никто не сможет повторить;</li>
-        <li><strong>автоматически</strong>: push в <code>main</code>, и через несколько минут новая версия в Azure;</li>
-        <li><strong>без секретов</strong>: ни в коде, ни в конфигах, ни в GitHub. Приложение получает доступ к настройкам и секретам по своему удостоверению в Entra ID;</li>
+        <li><strong>из кода</strong>: всё в Bicep; окружение удаляется и восстанавливается одной командой;</li>
+        <li><strong>через review</strong>: pull request показывает, что изменится в Azure, до того как оно изменится;</li>
+        <li><strong>по окружениям</strong>: dev — автоматически, prod — после подтверждения человеком, и в prod ничего нельзя поменять руками;</li>
+        <li><strong>по правилам</strong>: ресурс без тегов или в другом регионе просто не создастся;</li>
+        <li><strong>без секретов</strong>: ни в коде, ни в GitHub; и приложение, и pipeline входят в Azure по своим удостоверениям;</li>
         <li><strong>с наблюдаемостью</strong>: каждый запрос виден в Application Insights.</li>
       </ul>
-      <p>Если сделать это правильно один раз сейчас, каждый следующий сервис (Functions, контейнеры) встанет в ту же схему.</p>
+      <p>Часть A делается один раз на весь проект. Начиная с урока 2 каждый новый сервис будет повторять только часть B.</p>
     </section>
 
     <section id="theory">
       <h2>3. Теория<a class="anchor" href="#theory">#</a></h2>
 
-      <h3 id="theory-appservice">3.1. App Service</h3>
-      <p>App Service — это PaaS для веб-приложений: ты отдаёшь код (или контейнер), а Azure берёт на себя ОС, патчи, балансировщик, TLS, масштабирование и деплой. Он состоит из двух ресурсов:</p>
+      <h3 id="theory-lz">3.1. Платформа и workload: идея Azure Landing Zones</h3>
+      <p>В компании, где в Azure работают десятки команд, никто не даёт каждой команде права Owner на подписку. Работа разделена на два слоя:</p>
+      <table>
+        <thead><tr><th></th><th>Платформа (platform team)</th><th>Workload (продуктовая команда)</th></tr></thead>
+        <tbody>
+          <tr><td>Чем владеет</td><td>Management groups, подписки, сеть, Azure Policy, бюджеты, общий мониторинг, удостоверения CI</td><td>Ресурсами своего продукта внутри выданной resource group (или подписки)</td></tr>
+          <tr><td>Как часто меняется</td><td>Редко, по заявкам</td><td>Каждый день</td></tr>
+          <tr><td>Права</td><td>Owner на подписку / management group</td><td>Contributor на свою группу; выдавать роли — только из разрешённого списка</td></tr>
+          <tr><td>У нас</td><td><code>infra/platform/</code>, деплоишь ты руками как Owner</td><td><code>infra/workload/</code>, деплоит GitHub Actions</td></tr>
+        </tbody>
+      </table>
+      <p><strong>Azure Landing Zones</strong> — эталонная архитектура Microsoft (часть Cloud Adoption Framework) для этого разделения: иерархия management groups (Platform, Landing Zones, Sandbox…), политики на каждом уровне, «выдача» подписок продуктовым командам (<em>subscription vending</em>). Мы делаем уменьшенную копию: одна подписка, платформа выдаёт продукту resource groups.</p>
+      <pre class="mermaid">
+flowchart TB
+    subgraph Sub["Subscription"]
+      direction TB
+      POL["Azure Policy: регионы, теги,<br/>Key Vault RBAC, Storage без ключей"]
+      BUD["Budget 30 €"]
+      subgraph PRG["rg-studiopass-platform-gwc-01"]
+        IDP["id-studiopass-github-plan"]
+        IDD["id-studiopass-github-dev"]
+        IDPR["id-studiopass-github-prod"]
+      end
+      subgraph DRG["rg-studiopass-dev-gwc-01"]
+        WD["workload stack (dev)"]
+      end
+      subgraph PRRG["rg-studiopass-prod-gwc-01"]
+        WP["workload stack (prod)<br/>deny settings"]
+      end
+    end
+    IDD -- "Contributor + RBAC Admin (условие)" --> DRG
+    IDPR -- "Contributor + RBAC Admin (условие)<br/>+ Deployment Stack Owner" --> PRRG
+    IDP -- "Reader + what-if" --> DRG
+      </pre>
+
+      <h3 id="theory-policy">3.2. Azure Policy</h3>
+      <p>RBAC отвечает на вопрос <em>«кто может»</em>, Azure Policy — <em>«что можно»</em>. Даже Owner не создаст ресурс, который нарушает политику с эффектом <code>Deny</code>. Проверка выполняется в Azure Resource Manager при каждом запросе на создание или изменение, поэтому работает одинаково для портала, CLI, Bicep и SDK.</p>
+      <table>
+        <thead><tr><th>Понятие</th><th>Что это</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Definition</strong></td><td>Правило: условие (<code>if</code>) и эффект (<code>then</code>). Сотни встроенных (built-in) определений, можно писать свои.</td></tr>
+          <tr><td><strong>Initiative</strong> (policy set)</td><td>Набор определений, назначаемый как одно целое (например, «Azure Security Benchmark»).</td></tr>
+          <tr><td><strong>Assignment</strong></td><td>Назначение определения или инициативы на scope (management group, подписка, группа) с параметрами.</td></tr>
+          <tr><td><strong>Exemption</strong></td><td>Исключение для конкретного ресурса или группы, с причиной и сроком.</td></tr>
+          <tr><td><strong>Compliance</strong></td><td>Оценка существующих ресурсов: какие нарушают политики. Существующие ресурсы <code>Deny</code> не удаляет — только помечает.</td></tr>
+        </tbody>
+      </table>
+      <table>
+        <thead><tr><th>Эффект</th><th>Что делает</th></tr></thead>
+        <tbody>
+          <tr><td><code>Deny</code></td><td>Запрос отклоняется (HTTP 403, <code>RequestDisallowedByPolicy</code>).</td></tr>
+          <tr><td><code>Audit</code></td><td>Разрешает, но помечает ресурс как non-compliant.</td></tr>
+          <tr><td><code>Modify</code> / <code>Append</code></td><td>Меняет запрос на лету: например, дописывает тег.</td></tr>
+          <tr><td><code>DeployIfNotExists</code></td><td>Досоздаёт связанный ресурс: например, diagnostic settings. Нужна managed identity у назначения.</td></tr>
+          <tr><td><code>Disabled</code></td><td>Временно выключить, не удаляя назначение.</td></tr>
+        </tbody>
+      </table>
+      <p>Наш стартовый набор (все встроенные, бесплатные, ID проверены <code>az policy definition show</code>):</p>
+      <table>
+        <thead><tr><th>Политика</th><th>ID</th><th>Эффект</th></tr></thead>
+        <tbody>
+          <tr><td>Allowed locations</td><td><code>e56962a6-4747-49cd-b67b-bf8b01975c4c</code></td><td>Deny</td></tr>
+          <tr><td>Allowed locations for resource groups</td><td><code>e765b5de-1225-4ba3-bd56-1ac6695af988</code></td><td>Deny</td></tr>
+          <tr><td>Require a tag on resource groups (по назначению на каждый тег)</td><td><code>96670d01-0a4d-4649-9c89-2d3abc0a5025</code></td><td>Deny (зашит в определение)</td></tr>
+          <tr><td>Azure Key Vault should use RBAC permission model</td><td><code>12d4fa5e-1f9f-4c21-97a9-b99b3c6611b5</code></td><td>Audit на старте</td></tr>
+          <tr><td>Storage accounts should prevent shared key access</td><td><code>8c6a50c6-9ffd-4ae7-986f-5fa6111f9a54</code></td><td>Audit на старте</td></tr>
+        </tbody>
+      </table>
+      <div class="callout warn">
+        <div class="callout-title">Внимание: две политики про регионы</div>
+        <p>Встроенная <em>Allowed locations</em> <strong>не проверяет resource groups</strong> и ресурсы в регионе <code>global</code>. Для групп нужна отдельная <em>Allowed locations for resource groups</em>. Если назначить только первую, группу в любом регионе создать можно — а вот ресурсы в ней уже нет.</p>
+      </div>
+      <div class="callout warn">
+        <div class="callout-title">Внимание: политики на подписку действуют на всё в ней</div>
+        <p>В подписке есть твои эксперименты не из StudioPass (например, <code>rg-eventgrid-demo</code> в <code>westus3</code>). Существующие ресурсы политика не тронет, но <strong>новые</strong> в <code>westus3</code> и группы без тегов создать будет нельзя. Варианты: добавить регион в параметр политики, оформить exemption или держать эксперименты в отдельной подписке (так в компании и делают — подписка Sandbox).</p>
+      </div>
+
+      <h3 id="theory-stacks">3.3. ARM, Bicep и deployment stacks</h3>
+      <p>Из урока 0 мы знаем, что все клиенты идут через Azure Resource Manager. <strong>ARM-шаблон</strong> — JSON с описанием желаемых ресурсов; ARM разворачивает его идемпотентно. <strong>Bicep</strong> — язык поверх ARM: компилируется в тот же JSON, но короче, типизирован, с модулями и подсказками в редакторе.</p>
+      <table>
+        <thead><tr><th>Понятие</th><th>Что это</th></tr></thead>
+        <tbody>
+          <tr><td><code>targetScope</code></td><td>Где разворачивается файл: <code>resourceGroup</code> (по умолчанию), <code>subscription</code>, <code>managementGroup</code>, <code>tenant</code>. Платформа у нас — <code>subscription</code>, workload — <code>resourceGroup</code>.</td></tr>
+          <tr><td><code>module</code></td><td>Другой Bicep-файл, вызванный как функция; может разворачиваться в другой scope (<code>scope: resourceGroup(...)</code>).</td></tr>
+          <tr><td><code>.bicepparam</code></td><td>Файл параметров окружения. Умеет <code>readEnvironmentVariable()</code> — так значения, которые не должны попасть в git, приходят из окружения.</td></tr>
+          <tr><td><code>output</code></td><td>Выходы видны в истории деплоя — секреты в них не кладём.</td></tr>
+          <tr><td><code>bicepconfig.json</code></td><td>Настройки линтера: какие правила — ошибки. В CI линтер с ошибками останавливает PR.</td></tr>
+          <tr><td>what-if</td><td>Предпросмотр: что будет создано, изменено, удалено. Аналог <code>terraform plan</code>.</td></tr>
+        </tbody>
+      </table>
+      <p>Обычный ARM-деплой «забывает», что он создал: если убрать ресурс из шаблона, ресурс останется в Azure (режим <code>Incremental</code>), а режим <code>Complete</code> опасен — удаляет вообще всё лишнее в группе. <strong>Deployment stack</strong> — ресурс Azure (<code>Microsoft.Resources/deploymentStacks</code>), который <strong>помнит список созданных им ресурсов</strong> (managed resources):</p>
+      <table>
+        <thead><tr><th>Возможность</th><th>Как у нас</th></tr></thead>
+        <tbody>
+          <tr><td><code>actionOnUnmanage</code> — что делать с ресурсом, который пропал из шаблона: <code>detachAll</code> (оставить), <code>deleteResources</code>, <code>deleteAll</code> (и группы тоже)</td><td>Workload — <code>deleteAll</code>: Bicep = реальность. Платформа — <code>detachAll</code>: случайно убранная из шаблона группа не удалится со всем содержимым.</td></tr>
+          <tr><td>Удаление стека вместе с ресурсами</td><td><code>az stack group delete --action-on-unmanage deleteAll</code> — так удаляем окружение целиком.</td></tr>
+          <tr><td><strong>Deny settings</strong>: <code>none</code>, <code>denyDelete</code>, <code>denyWriteAndDelete</code> — Azure создаёт deny assignment, и даже Owner не может менять ресурсы стека в обход него</td><td>Dev — <code>none</code> (можно исследовать руками). Prod — <code>denyWriteAndDelete</code>, удостоверение CI в исключениях.</td></tr>
+          <tr><td>What-if для стеков</td><td>В pull request.</td></tr>
+        </tbody>
+      </table>
+      <div class="callout warn">
+        <div class="callout-title">Внимание: Contributor не умеет deny settings</div>
+        <p>У встроенной роли Contributor в <code>notActions</code> есть <code>Microsoft.Resources/deploymentStacks/manageDenySetting/action</code>. Поэтому удостоверению CI для prod кроме Contributor нужна роль <strong>Azure Deployment Stack Owner</strong>. Проверь сам: <code>az role definition list --name Contributor --query "[0].permissions[0].notActions"</code>.</p>
+      </div>
+      <p><strong>Azure Verified Modules (AVM)</strong> — официальная библиотека готовых модулей <code>br/public:avm/res/...</code>, сейчас стандарт во многих компаниях. Мы пишем свои модули, чтобы видеть каждое свойство ресурса, и в шаге B7 сравним свой модуль с AVM.</p>
+
+      <h3 id="theory-caf">3.4. Именование и теги (CAF)</h3>
+      <p>Cloud Adoption Framework рекомендует имя, из которого видно <em>что это, чьё, где и какое окружение</em>. Наш шаблон: <code>&lt;тип&gt;-&lt;workload&gt;-&lt;env&gt;-&lt;регион&gt;-&lt;номер&gt;</code>.</p>
+      <table>
+        <thead><tr><th>Ресурс</th><th>Сокращение CAF</th><th>Пример</th><th>Ограничения имени</th></tr></thead>
+        <tbody>
+          <tr><td>Resource group</td><td><code>rg</code></td><td><code>rg-studiopass-dev-gwc-01</code></td><td>до 90</td></tr>
+          <tr><td>Log Analytics</td><td><code>log</code></td><td><code>log-studiopass-dev-gwc-01</code></td><td>4–63</td></tr>
+          <tr><td>Application Insights</td><td><code>appi</code></td><td><code>appi-studiopass-dev-gwc-01</code></td><td>1–260</td></tr>
+          <tr><td>Managed identity</td><td><code>id</code></td><td><code>id-studiopass-web-dev-gwc-01</code></td><td>3–128</td></tr>
+          <tr><td>Key Vault</td><td><code>kv</code></td><td><code>kv-sp-dev-gwc-a1b2</code></td><td>3–24, <strong>глобально уникально</strong></td></tr>
+          <tr><td>App Configuration</td><td><code>appcs</code></td><td><code>appcs-sp-dev-gwc-a1b2</code></td><td>5–50, глобально уникально</td></tr>
+          <tr><td>App Service Plan</td><td><code>asp</code></td><td><code>asp-studiopass-dev-gwc-01</code></td><td>1–60</td></tr>
+          <tr><td>Web App</td><td><code>app</code></td><td><code>app-studiopass-web-dev-gwc-a1b2</code></td><td>2–60, глобально уникально (<code>*.azurewebsites.net</code>)</td></tr>
+        </tbody>
+      </table>
+      <p>Для глобально уникальных имён вместо номера — 4 символа <code>take(uniqueString(subscription().id, env), 4)</code>: детерминированно (при пересоздании то же имя) и почти без риска столкнуться с чужим ресурсом. Теги: <code>workload</code>, <code>environment</code>, <code>owner</code>, <code>costCenter</code>, <code>managedBy</code>, <code>repo</code> — по ним Cost analysis разбивает затраты, а Policy проверяет их на группах.</p>
+
+      <h3 id="theory-cicd">3.5. CI/CD как в компании: OIDC, environments, least privilege</h3>
+      <p><strong>Workload identity federation (OIDC)</strong> убирает пароль из pipeline совсем. В GitHub хранятся только идентификаторы (client ID, tenant ID, subscription ID) — это не секреты.</p>
+      <pre class="mermaid">
+sequenceDiagram
+    participant GH as GitHub Actions job (environment: prod)
+    participant GHO as GitHub OIDC provider
+    participant Entra as Entra ID
+    participant ARM as Azure Resource Manager
+    GH->>GHO: токен для этого job
+    GHO-->>GH: JWT: iss=token.actions.githubusercontent.com<br/>sub=repo:evgeniybal/studiopass:environment:prod
+    GH->>Entra: обменять JWT (client ID id-studiopass-github-prod)
+    Entra->>Entra: есть federated credential с этим issuer + subject?
+    Entra-->>GH: access token Azure (~1 час)
+    GH->>ARM: az stack group create ... (только своя группа)
+      </pre>
       <ul>
-        <li><strong>App Service Plan</strong> (<code>Microsoft.Web/serverfarms</code>) — это «железо»: набор виртуальных машин определённого размера и тарифа. Платишь за план, а не за приложения.</li>
-        <li><strong>Web App</strong> (<code>Microsoft.Web/sites</code>) — приложение, которое работает на машинах плана. На одном плане может жить несколько приложений, и они делят его ресурсы.</li>
+        <li><strong>User-assigned managed identity вместо app registration.</strong> На managed identity тоже можно повесить federated credentials. Плюсы: это ресурс Azure (создаётся в Bicep, живёт в группе платформы), не нужен доступ к Entra ID на создание приложений, у identity нет и не может быть пароля.</li>
+        <li><strong>Subject</strong> определяет, какому workflow можно доверять: <code>repo:OWNER/REPO:environment:prod</code> — только job с <code>environment: prod</code>; <code>repo:OWNER/REPO:pull_request</code> — workflow на pull request; <code>...:ref:refs/heads/main</code> — ветка. Не совпало — Entra отвергнет обмен (<code>AADSTS70021</code>).</li>
+        <li><strong>Три удостоверения</strong>: <code>plan</code> (pull request, только чтение и what-if), <code>dev</code>, <code>prod</code>. Код из pull request не может ничего развернуть.</li>
+        <li><strong>GitHub environments</strong>: <code>prod</code> с обязательным подтверждением (required reviewers). Job ждёт, пока человек нажмёт «Approve». Плюс переменные окружения: у <code>dev</code> и <code>prod</code> свой <code>AZURE_CLIENT_ID</code>.</li>
+        <li><strong>Защита ветки <code>main</code></strong> (ruleset): изменения только через pull request, обязательные проверки CI, без force push.</li>
       </ul>
+      <p><strong>Least privilege для CI.</strong> Pipeline должен выдавать роли (например, <code>id-web</code> → Key Vault Secrets User), но не любые: иначе он может выдать себе Owner. Решение — роль <strong>Role Based Access Control Administrator</strong> с <strong>условием</strong> (Azure ABAC): разрешено создавать и удалять назначения только для ролей из списка.</p>
+      <pre><code class="language-ini">// condition on the RBAC Administrator assignment (conditionVersion '2.0')
+((!(ActionMatches{'Microsoft.Authorization/roleAssignments/write'}))
+  OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId]
+      ForAnyOfAnyValues:GuidEquals {4633458b-17de-408a-b874-0445c86b69e6, 516239f1-63e1-4d78-a4de-a74fb236a071, ...}))
+AND
+((!(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'}))
+  OR (@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId]
+      ForAnyOfAnyValues:GuidEquals {4633458b-17de-408a-b874-0445c86b69e6, 516239f1-63e1-4d78-a4de-a74fb236a071, ...}))</code></pre>
+      <div class="callout interview">
+        <div class="callout-title">На собеседовании</div>
+        <p>«Как дать pipeline право выдавать роли, но не любые?» — RBAC Administrator с условием на список разрешённых ролей, scope — только группа окружения. Раньше для этого давали User Access Administrator, а он позволяет выдать кому угодно что угодно, включая Owner самому себе.</p>
+      </div>
+      <p>Обязательная MFA для операций через ARM (урок 0) касается только людей: workload identities под неё не попадают.</p>
+
+      <h3 id="theory-appservice">3.6. App Service</h3>
+      <p>PaaS для веб-приложений: ты отдаёшь код (или контейнер), Azure берёт на себя ОС, патчи, балансировщик, TLS, масштабирование. Два ресурса: <strong>App Service Plan</strong> (<code>Microsoft.Web/serverfarms</code>) — «железо», платишь за него; <strong>Web App</strong> (<code>Microsoft.Web/sites</code>) — приложение на машинах плана.</p>
       <table>
         <thead><tr><th>Тир</th><th>Что даёт</th><th>Чего нет</th><th>Ориентир, Linux</th></tr></thead>
         <tbody>
           <tr><td><strong>Free (F1)</strong>, Shared</td><td>Попробовать: общие машины, 60 минут CPU в день</td><td>Always On, слотов, масштабирования, SLA</td><td>0</td></tr>
           <tr><td><strong>Basic (B1–B3)</strong></td><td>Выделенные машины, Always On, ручное масштабирование до 3 экземпляров, managed identity, custom domain + TLS</td><td>Deployment slots, autoscale</td><td>B1 ≈ 12–14 €/мес (проверить в Pricing Calculator)</td></tr>
-          <tr><td><strong>Standard (S1–S3)</strong></td><td>+ 5 deployment slots, autoscale до 10 экземпляров, backups</td><td>VNet-изоляции уровня Premium</td><td>S1 ≈ 60–70 €/мес</td></tr>
-          <tr><td><strong>Premium v3/v4</strong></td><td>+ быстрее машины, 20 слотов, до 30 экземпляров, zone redundancy</td><td>—</td><td>от ≈ 80 €/мес</td></tr>
+          <tr><td><strong>Standard (S1–S3)</strong></td><td>+ 5 deployment slots, autoscale до 10 экземпляров, backups</td><td>—</td><td>S1 ≈ 60–70 €/мес</td></tr>
+          <tr><td><strong>Premium v3/v4</strong></td><td>+ производительность, 20 слотов, до 30 экземпляров, zone redundancy</td><td>—</td><td>от ≈ 80 €/мес</td></tr>
           <tr><td><strong>Isolated v2</strong> (ASE)</td><td>Выделенная среда в твоей VNet</td><td>—</td><td>сотни €/мес</td></tr>
         </tbody>
       </table>
-      <p>Мы берём <strong>B1 Linux</strong>: это самый дешёвый тариф с выделенными машинами и Always On. Слоты понадобятся только в уроке про деплой без простоя: тогда на время урока поднимем тариф до S1.</p>
       <table>
         <thead><tr><th>Понятие</th><th>Что это</th></tr></thead>
         <tbody>
-          <tr><td><strong>Linux vs Windows</strong></td><td>.NET работает на обоих. На Linux план дешевле, и это то же окружение, что в контейнерах. Некоторые функции (например, часть расширений Kudu) есть только на Windows.</td></tr>
-          <tr><td><strong>App settings</strong></td><td>Переменные окружения процесса. В .NET попадают в <code>IConfiguration</code>; двойное подчёркивание <code>__</code> превращается в <code>:</code> (<code>Web__Greeting</code> → <code>Web:Greeting</code>). Изменение app settings <strong>перезапускает</strong> приложение.</td></tr>
-          <tr><td><strong>Connection strings</strong></td><td>Отдельный раздел для строк подключения с типом (SQLAzure, Custom...). Исторический механизм; мы ими не пользуемся: у нас нет строк с паролями.</td></tr>
-          <tr><td><strong>Always On</strong></td><td>Не даёт приложению выгружаться после простоя, чтобы первый запрос не ждал холодного старта.</td></tr>
-          <tr><td><strong>Health check</strong></td><td>App Service опрашивает путь (у нас <code>/health</code>) и выводит из балансировки экземпляры, которые не отвечают.</td></tr>
-          <tr><td><strong>Kudu (SCM)</strong></td><td>Служебный сайт <code>&lt;app&gt;.scm.azurewebsites.net</code>: консоль, файлы, логи, история деплоев. Через него же идёт zip deploy.</td></tr>
-          <tr><td><strong>Диагностические логи</strong></td><td>Application logging, web server logs, log stream в портале. Плюс diagnostic settings, которые отправляют логи платформы в Log Analytics.</td></tr>
+          <tr><td><strong>App settings</strong></td><td>Переменные окружения процесса; <code>__</code> превращается в <code>:</code> (<code>Web__Greeting</code> → <code>Web:Greeting</code>). Изменение <strong>перезапускает</strong> приложение.</td></tr>
+          <tr><td><strong>Connection strings</strong></td><td>Исторический раздел для строк подключения. Мы им не пользуемся: строк с паролями у нас нет.</td></tr>
+          <tr><td><strong>Always On</strong></td><td>Не даёт приложению выгружаться после простоя.</td></tr>
+          <tr><td><strong>Health check</strong></td><td>Опрос пути (<code>/health</code>); неотвечающие экземпляры выводятся из балансировки.</td></tr>
+          <tr><td><strong>Kudu (SCM)</strong></td><td><code>&lt;app&gt;.scm.azurewebsites.net</code>: консоль, файлы, логи, история деплоев; через него идёт zip deploy. Basic-аутентификацию (пароли публикации) отключаем — деплой по токену Entra ID.</td></tr>
+          <tr><td><strong>Диагностика</strong></td><td>Log stream, а через <strong>diagnostic settings</strong> — логи платформы в Log Analytics.</td></tr>
         </tbody>
       </table>
 
-      <h3 id="theory-identity">3.2. Managed Identity и DefaultAzureCredential</h3>
-      <p>Главная идея урока: <strong>приложение — это тоже «пользователь»</strong>. У него есть удостоверение в Entra ID, ему выдаются роли RBAC, и Azure выдаёт ему токены. Пароль при этом никто не видит и не хранит: токен приложение получает от локального endpoint платформы, доступного только изнутри его среды.</p>
+      <h3 id="theory-identity">3.7. Managed Identity и DefaultAzureCredential</h3>
+      <p>Приложение — тоже «пользователь»: у него есть удостоверение в Entra ID, ему выдаются роли, Azure выдаёт ему токены через локальный endpoint, доступный только изнутри его среды. Пароля никто не видит.</p>
       <table>
         <thead><tr><th></th><th>System-assigned</th><th>User-assigned</th></tr></thead>
         <tbody>
-          <tr><td>Что это</td><td>Удостоверение, встроенное в ресурс (включается флажком)</td><td>Отдельный ресурс <code>Microsoft.ManagedIdentity/userAssignedIdentities</code></td></tr>
-          <tr><td>Жизненный цикл</td><td>Удаляется вместе с ресурсом</td><td>Живёт независимо, можно привязать к нескольким ресурсам</td></tr>
-          <tr><td>Когда известен principal ID</td><td>Только после создания ресурса</td><td>До создания приложения: роли можно выдать заранее</td></tr>
-          <tr><td>Когда выбирать</td><td>Один ресурс — одно удостоверение, просто</td><td>Несколько ресурсов с одинаковыми правами; права нужны до старта приложения; пересоздание ресурса не должно сбрасывать права</td></tr>
+          <tr><td>Что это</td><td>Встроено в ресурс (флажок)</td><td>Отдельный ресурс <code>Microsoft.ManagedIdentity/userAssignedIdentities</code></td></tr>
+          <tr><td>Жизненный цикл</td><td>Удаляется с ресурсом</td><td>Независимый, можно привязать к нескольким ресурсам</td></tr>
+          <tr><td>Роли можно выдать</td><td>Только после создания ресурса</td><td>До создания приложения</td></tr>
         </tbody>
       </table>
-      <div class="callout why">
-        <div class="callout-title">Почему у нас user-assigned</div>
-        <p>Порядок важен: если приложение стартует раньше, чем ему выданы роли, первые запросы к Key Vault падают с 403, а Key Vault references в app settings не разрешаются. С user-assigned identity Bicep создаёт удостоверение, выдаёт ему роли и только потом создаёт Web App. Кроме того, так в архитектуре задумано для всех сервисов: <code>id-web</code>, <code>id-catalog</code>, <code>id-booking</code> и т.д. (раздел безопасности в <code>01-architecture.md</code>).</p>
-      </div>
-      <p><strong><code>DefaultAzureCredential</code></strong> из пакета <code>Azure.Identity</code> — это цепочка способов получить токен. Она пробует их по очереди, пока один не сработает. Упрощённо:</p>
-      <pre class="mermaid">
-flowchart LR
-    A["Environment<br/>(AZURE_CLIENT_ID + secret/cert)"] --> B["Workload Identity<br/>(AKS, federated)"]
-    B --> C["Managed Identity<br/>(App Service, Functions, ACA)"]
-    C --> D["Visual Studio /<br/>VS Code"]
-    D --> E["Azure CLI<br/>(az login)"]
-    E --> F["Azure PowerShell /<br/>azd"]
-      </pre>
-      <p>В Azure сработает <strong>Managed Identity</strong>. Чтобы выбрать user-assigned identity, задаём app setting <code>AZURE_CLIENT_ID</code> = client ID этого удостоверения. На ноутбуке сработает <strong>Azure CLI</strong>: твой <code>az login</code>. Один и тот же код работает в обоих местах. Точный порядок цепочки зависит от версии <code>Azure.Identity</code> (проверить в документации). Переменная <code>AZURE_TOKEN_CREDENTIALS=prod</code> или <code>dev</code> отключает «чужую» половину цепочки.</p>
-      <div class="callout interview">
-        <div class="callout-title">На собеседовании</div>
-        <p>«Использовать <code>DefaultAzureCredential</code> в проде — хорошая идея?» Сильный ответ: удобно, но в проде лучше явная <code>ManagedIdentityCredential</code> или <code>AZURE_TOKEN_CREDENTIALS=prod</code>. Иначе при сбое managed identity цепочка пойдёт дальше, перебор замедлит старт, а ошибка станет непонятной («не нашёл Azure CLI» вместо «MI недоступна»).</p>
-      </div>
+      <p>У нас user-assigned: Bicep создаёт удостоверение и роли, потом Web App, поэтому приложение не стартует без прав, а Key Vault references разрешаются с первого запуска. Тот же тип мы используем для CI — только там вместо платформы App Service токен выдаётся в обмен на OIDC-токен GitHub.</p>
+      <p><code>DefaultAzureCredential</code> пробует источники по очереди: environment → workload identity → <strong>managed identity</strong> (в Azure; конкретная user-assigned — через <code>AZURE_CLIENT_ID</code>) → Visual Studio → <strong>Azure CLI</strong> (на ноутбуке) → … Точный порядок зависит от версии <code>Azure.Identity</code> (проверить). В проде лучше явная <code>ManagedIdentityCredential</code> или <code>AZURE_TOKEN_CREDENTIALS=prod</code>: быстрее старт и понятнее ошибки.</p>
 
-      <h3 id="theory-keyvault">3.3. Key Vault</h3>
-      <p>Key Vault хранит три вида объектов:</p>
-      <ul>
-        <li><strong>Secrets</strong> — произвольные строки до 25 КБ: токены, пароли, строки подключения сторонних систем;</li>
-        <li><strong>Keys</strong> — криптографические ключи (RSA, EC). Закрытая часть ключа <strong>никогда не покидает</strong> хранилище: подписывать и расшифровывать можно только операциями Key Vault;</li>
-        <li><strong>Certificates</strong> — X.509 с автоматическим продлением; внутри это ключ плюс секрет.</li>
-      </ul>
+      <h3 id="theory-keyvault">3.8. Key Vault</h3>
+      <p><strong>Secrets</strong> (строки до 25 КБ), <strong>keys</strong> (закрытая часть никогда не покидает хранилище), <strong>certificates</strong> (X.509 с продлением). Модель доступа — <strong>Azure RBAC</strong> (<em>Key Vault Secrets User</em> — читать, <em>Key Vault Secrets Officer</em> — управлять); с API <code>2026-02-01</code> это модель по умолчанию для новых хранилищ, access policies — устаревшая. <strong>Soft delete</strong> включён всегда (7–90 дней, имя занято это время). <strong>Purge protection</strong> необратима и не даёт окончательно удалить хранилище до конца retention — в prod обязательна, в нашем dev выключена: иначе <code>infra-destroy.sh</code> не сможет очистить хранилище.</p>
+      <p>Где брать значения секретов, если в prod у людей нет доступа к данным? В компании секреты задаёт либо pipeline из защищённого хранилища, либо оператор с временным доступом через PIM. Наш учебный <code>demo-secret</code> генерируется при деплое: <code>@secure() param demoSecretValue string = newGuid()</code> — значение нигде не хранится и не логируется, а каждый деплой создаёт новую версию секрета (заодно наглядная «ротация»).</p>
+
+      <h3 id="theory-appconfig">3.9. App Configuration</h3>
+      <p>Хранилище <strong>настроек</strong> (не секретов): ключи с labels, feature flags, история. Приложение читает их через провайдер .NET как ещё один источник <code>IConfiguration</code>.</p>
       <table>
-        <thead><tr><th>Модель доступа</th><th>Как работает</th><th>Статус</th></tr></thead>
+        <thead><tr><th>Где хранить</th><th>Что</th></tr></thead>
         <tbody>
-          <tr><td><strong>Azure RBAC</strong></td><td>Роли на хранилище или на отдельный секрет: <em>Key Vault Secrets User</em> (читать значения), <em>Key Vault Secrets Officer</em> (управлять секретами), <em>Key Vault Administrator</em></td><td>Рекомендуется; с API <code>2026-02-01</code> — по умолчанию для новых хранилищ</td></tr>
-          <tr><td><strong>Access policies</strong></td><td>Список «principal → разрешения» внутри самого хранилища</td><td>Устаревшая модель, поддерживается; задаётся явно (<code>enableRbacAuthorization: false</code>)</td></tr>
+          <tr><td>App settings App Service</td><td>То, что нужно процессу для старта: endpoint App Configuration, <code>AZURE_CLIENT_ID</code>, connection string Application Insights</td></tr>
+          <tr><td>App Configuration</td><td>Бизнес-настройки и feature flags, общие для сервисов; меняются без передеплоя</td></tr>
+          <tr><td>Key Vault</td><td>Секреты: аудит, ротация, отдельные права</td></tr>
         </tbody>
       </table>
-      <p><strong>Soft delete</strong> включён всегда: удалённое хранилище или секрет хранятся от 7 до 90 дней, и их можно восстановить. Имя хранилища глобально уникально и всё это время занято. <strong>Purge protection</strong> запрещает окончательно удалять (purge) до конца срока хранения.</p>
-      <div class="callout warn">
-        <div class="callout-title">Внимание: purge protection в dev не включаем</div>
-        <p>Purge protection нельзя выключить после включения. Пока она включена, <code>azd down --purge</code> не сможет очистить хранилище, и его имя будет занято до конца retention. В проде она обязательна (защита от злонамеренного удаления), а в учебном dev мешает пересоздавать окружение. Мы ставим retention 7 дней и purge protection не трогаем.</p>
-      </div>
-      <p>Цена Standard-тарифа — копейки за 10 000 операций; хранение секретов бесплатно.</p>
+      <p>Тарифы: <strong>Free</strong> (1000 запросов в день, затем HTTP 429 до полуночи UTC; число бесплатных хранилищ на подписку источники называют по-разному — 1 или 3, проверим на dev + prod), <strong>Developer</strong>, <strong>Standard</strong>, <strong>Premium</strong>. Мы берём Free и <code>disableLocalAuth: true</code> — только Entra ID.</p>
 
-      <h3 id="theory-appconfig">3.4. App Configuration</h3>
-      <p>App Configuration — централизованное хранилище <strong>настроек</strong> (не секретов): пары ключ–значение с <strong>labels</strong> (одна и та же настройка с разными значениями для <code>dev</code> и <code>prod</code>), feature flags и историей изменений. Приложение читает их через провайдер конфигурации .NET, как ещё один источник <code>IConfiguration</code>.</p>
+      <h3 id="theory-kvref">3.10. Две ссылки на Key Vault: в App Service и в App Configuration</h3>
       <table>
-        <thead><tr><th>Где хранить</th><th>Что</th><th>Почему</th></tr></thead>
+        <thead><tr><th></th><th>В <strong>App Service</strong></th><th>В <strong>App Configuration</strong></th></tr></thead>
         <tbody>
-          <tr><td><strong>App settings</strong> App Service</td><td>То, что нужно процессу для старта: endpoint App Configuration, <code>AZURE_CLIENT_ID</code>, connection string Application Insights</td><td>Задаются при деплое из Bicep, меняются вместе с инфраструктурой</td></tr>
-          <tr><td><strong>App Configuration</strong></td><td>Бизнес-настройки и feature flags, общие для нескольких сервисов: <code>Booking:HoldMinutes</code></td><td>Одно место для всех сервисов; можно менять без передеплоя (dynamic refresh)</td></tr>
-          <tr><td><strong>Key Vault</strong></td><td>Секреты: токен Telegram, ключи FakePay</td><td>Аудит доступа, ротация, отдельные права</td></tr>
-        </tbody>
-      </table>
-      <p>App Configuration умеет хранить <strong>ссылку на секрет Key Vault</strong>: значение ключа — это URI секрета. Провайдер .NET видит ссылку и сам читает секрет из Key Vault тем же удостоверением. Приложение подключается к одному источнику, а секреты всё равно хранятся в Key Vault.</p>
-      <table>
-        <thead><tr><th>Тариф</th><th>Для чего</th></tr></thead>
-        <tbody>
-          <tr><td><strong>Free</strong></td><td>1000 запросов в день, затем HTTP 429 до полуночи UTC. Нет SLA. Для учёбы хватает, если приложение не читает конфигурацию на каждый запрос.</td></tr>
-          <tr><td><strong>Developer</strong></td><td>Платный, для разработки: больше запросов, нет SLA.</td></tr>
-          <tr><td><strong>Standard / Premium</strong></td><td>Прод: SLA, private endpoints, геореплики, высокие лимиты.</td></tr>
-        </tbody>
-      </table>
-      <p>Мы берём <strong>Free</strong> и отключаем доступ по ключам (<code>disableLocalAuth: true</code>): только Entra ID и роли <em>App Configuration Data Reader</em> и <em>Data Owner</em>. Ограничение Free на число хранилищ в подписке проверим при создании.</p>
-
-      <h3 id="theory-kvref">3.5. Две ссылки на Key Vault: в App Service и в App Configuration</h3>
-      <p>Это два разных механизма с похожими названиями, и их часто путают на собеседованиях. В уроке сделаем оба, чтобы сравнить.</p>
-      <table>
-        <thead><tr><th></th><th>Key Vault reference в <strong>App Service</strong></th><th>Key Vault reference в <strong>App Configuration</strong></th></tr></thead>
-        <tbody>
-          <tr><td>Как выглядит</td><td>App setting со значением <code>@Microsoft.KeyVault(VaultName=kv-...;SecretName=demo-secret)</code></td><td>Ключ App Configuration с типом «Key Vault reference», значение — URI секрета</td></tr>
-          <tr><td>Кто читает секрет</td><td><strong>Платформа</strong> App Service, до запуска процесса</td><td><strong>Твоё приложение</strong>, через провайдер .NET</td></tr>
-          <tr><td>Чьим удостоверением</td><td>Удостоверение приложения; для user-assigned нужно свойство <code>keyVaultReferenceIdentity</code></td><td>Тем, что передано в <code>ConfigureKeyVault</code></td></tr>
-          <tr><td>Код приложения</td><td>Ничего не знает: видит обычную переменную окружения</td><td>Пакет <code>Microsoft.Azure.AppConfiguration.AspNetCore</code></td></tr>
-          <tr><td>Новая версия секрета</td><td>Ссылка без версии периодически перечитывается платформой (интервал — проверить); можно форсировать через API refresh или перезапуск</td><td>При перезапуске или через refresh провайдера (<code>SetSecretRefreshInterval</code>)</td></tr>
-          <tr><td>Если не сработало</td><td>В переменной окажется сам текст <code>@Microsoft.KeyVault(...)</code>; статус виден в портале в Environment variables</td><td>Исключение при старте приложения</td></tr>
+          <tr><td>Как выглядит</td><td>App setting <code>@Microsoft.KeyVault(VaultName=...;SecretName=demo-secret)</code></td><td>Ключ типа «Key Vault reference», значение — URI секрета</td></tr>
+          <tr><td>Кто читает секрет</td><td><strong>Платформа</strong> App Service, до запуска процесса</td><td><strong>Приложение</strong> через провайдер .NET</td></tr>
+          <tr><td>Удостоверение</td><td>Для user-assigned — свойство <code>keyVaultReferenceIdentity</code></td><td>То, что передано в <code>ConfigureKeyVault</code></td></tr>
+          <tr><td>Новая версия секрета</td><td>Ссылка без версии периодически перечитывается (интервал — проверить); быстрее — перезапуск или API refresh</td><td>Перезапуск или refresh провайдера</td></tr>
+          <tr><td>Если не сработало</td><td>В переменной текст <code>@Microsoft.KeyVault(...)</code>; статус — в портале, Environment variables</td><td>Исключение при старте</td></tr>
         </tbody>
       </table>
 
-      <h3 id="theory-ai">3.6. Application Insights через OpenTelemetry</h3>
-      <p><strong>Log Analytics workspace</strong> — хранилище логов с языком запросов KQL. <strong>Application Insights</strong> — APM поверх него: запросы, зависимости, исключения, трассы, карта приложения. Сейчас Application Insights всегда <em>workspace-based</em>: его данные лежат в Log Analytics workspace (классический режим выведен из эксплуатации).</p>
-      <p>Приложение отправляет телеметрию через <strong>OpenTelemetry</strong>. В .NET это пакет <strong>Azure Monitor OpenTelemetry Distro</strong> (<code>Azure.Monitor.OpenTelemetry.AspNetCore</code>): один вызов <code>UseAzureMonitor()</code> включает трассы, метрики и логи и отправляет их по connection string из переменной <code>APPLICATIONINSIGHTS_CONNECTION_STRING</code>. Мы подключаем его в <code>ServiceDefaults</code>, поэтому все будущие сервисы получат его автоматически.</p>
-      <div class="callout why">
-        <div class="callout-title">Connection string Application Insights — это секрет?</div>
-        <p>Почти нет. По нему можно только <em>отправлять</em> телеметрию, а не читать её. Поэтому его спокойно кладут в app settings. При желании можно запретить приём телеметрии по ключу (<code>DisableLocalAuth</code>) и требовать Entra ID с ролью <em>Monitoring Metrics Publisher</em>. Это хорошая тема для «LEARNING».</p>
-      </div>
-      <p>Цена: Log Analytics берёт плату за объём данных; у учебного проекта это обычно в пределах бесплатного объёма (проверить текущий бесплатный объём в Pricing Calculator).</p>
-
-      <h3 id="theory-bicep">3.7. ARM, Bicep и azd</h3>
-      <p>Из урока 0 мы знаем, что все клиенты идут через Azure Resource Manager. <strong>ARM-шаблон</strong> — это JSON с описанием желаемых ресурсов, который ARM разворачивает идемпотентно. <strong>Bicep</strong> — язык поверх ARM: компилируется в тот же JSON, но читается гораздо проще, проверяет типы и подсказывает свойства в редакторе.</p>
-      <pre><code class="language-bash"># Same resource, Bicep vs the ARM JSON it compiles to
-az bicep build --file infra/main.bicep --stdout | head -40</code></pre>
-      <table>
-        <thead><tr><th>Понятие</th><th>Что это</th></tr></thead>
-        <tbody>
-          <tr><td><code>targetScope</code></td><td>Где разворачивается файл: <code>resourceGroup</code> (по умолчанию), <code>subscription</code>, <code>managementGroup</code>, <code>tenant</code>. Наш <code>main.bicep</code> — на уровне подписки, чтобы создать саму resource group.</td></tr>
-          <tr><td><code>module</code></td><td>Другой Bicep-файл, вызванный как функция с параметрами и выходами. Внутри ARM это вложенный deployment: он виден в портале на вкладке Deployments.</td></tr>
-          <tr><td><code>param</code> / <code>output</code></td><td>Вход и выход файла. Выходы <strong>видны в истории деплоя</strong>, поэтому секреты в них не кладём.</td></tr>
-          <tr><td><code>existing</code></td><td>Ссылка на уже существующий ресурс без его создания.</td></tr>
-          <tr><td><code>what-if</code></td><td>Предпросмотр изменений: что будет создано, изменено, удалено. Аналог <code>terraform plan</code>.</td></tr>
-          <tr><td>Deployment modes</td><td><code>Incremental</code> (по умолчанию) — ресурсы, которых нет в шаблоне, не трогаются; <code>Complete</code> — удаляются.</td></tr>
-          <tr><td>Azure Verified Modules (AVM)</td><td>Официальная библиотека готовых модулей <code>br/public:avm/...</code>. В проде экономит время; мы пишем модули сами, чтобы видеть каждое свойство.</td></tr>
-        </tbody>
-      </table>
-      <p><strong>azd</strong> добавляет поверх Bicep три вещи: <strong>окружения</strong> (<code>azd env</code>: имя, подписка, регион и выходы Bicep в <code>.azure/&lt;env&gt;/.env</code>), <strong>деплой кода</strong> (по <code>azure.yaml</code> знает, какой проект куда выкатить) и <strong>настройку CI/CD</strong> (<code>azd pipeline config</code>). Сервис в Azure azd находит по тегу <code>azd-service-name</code> на ресурсе.</p>
-
-      <h3 id="theory-oidc">3.8. CI/CD без секретов: GitHub Actions + OIDC</h3>
-      <p>Классический способ — положить в GitHub Secrets пароль service principal. Он работает, но это долгоживущий секрет: его нужно ротировать, он может утечь, и им можно воспользоваться откуда угодно. <strong>Workload identity federation (OIDC)</strong> убирает секрет совсем.</p>
-      <pre class="mermaid">
-sequenceDiagram
-    participant GH as GitHub Actions (job)
-    participant GHO as GitHub OIDC provider
-    participant Entra as Entra ID
-    participant ARM as Azure Resource Manager
-    GH->>GHO: дай токен для этого job
-    GHO-->>GH: JWT: iss=token.actions.githubusercontent.com,<br/>sub=repo:evgeniybal/studiopass:ref:refs/heads/main
-    GH->>Entra: обменяй JWT на токен Azure (client ID app registration)
-    Entra->>Entra: есть federated credential с таким issuer + subject?
-    Entra-->>GH: access token Azure (живёт ~1 час)
-    GH->>ARM: azd provision / azd deploy с этим токеном
-      </pre>
-      <p>В Entra ID у удостоверения CI (app registration или user-assigned identity) настраивается <strong>federated credential</strong>: «доверяй токенам GitHub, если subject = этот репозиторий и эта ветка». В GitHub хранятся только <strong>идентификаторы</strong> (client ID, tenant ID, subscription ID): это не секреты. Токен из чужого репозитория или чужой ветки Entra отвергнет.</p>
-      <div class="callout interview">
-        <div class="callout-title">На собеседовании</div>
-        <p>Связь с уроком 0: обязательная MFA для операций через ARM действует только для людей. Workload identities (managed identity, service principal, federated credentials) под неё не попадают. Это ещё одна причина, почему деплой идёт из pipeline под своим удостоверением, а не под учётной записью разработчика.</p>
-      </div>
+      <h3 id="theory-ai">3.11. Application Insights, OpenTelemetry, diagnostic settings</h3>
+      <p><strong>Log Analytics workspace</strong> — хранилище логов с KQL; <strong>Application Insights</strong> — APM поверх него (всегда workspace-based). Телеметрия приложения — через <strong>Azure Monitor OpenTelemetry Distro</strong> (<code>UseAzureMonitor()</code> в <code>ServiceDefaults</code>, connection string из <code>APPLICATIONINSIGHTS_CONNECTION_STRING</code>; по нему можно только отправлять данные, поэтому это почти не секрет). Логи <em>самих ресурсов</em> (запросы к Key Vault, логи App Service) включаются <strong>diagnostic settings</strong> на каждом ресурсе — в компании их часто навязывают политикой <code>DeployIfNotExists</code>.</p>
     </section>
 
     <section id="build">
       <h2>4. Что строим<a class="anchor" href="#build">#</a></h2>
       <pre class="mermaid">
 flowchart TB
-    subgraph RG["rg-studiopass-dev"]
-      ID["id-web<br/>(user-assigned MI)"]
-      KV["Key Vault<br/>secret: demo-secret"]
-      AC["App Configuration (Free)<br/>Web:Greeting, Web:DemoSecret → KV"]
-      PLAN["App Service Plan B1 Linux"]
-      WEB["Web App: StudioPass.Web<br/>/ , /api/status, /health"]
-      LA["Log Analytics"]
-      AI["Application Insights"]
+    subgraph GH["GitHub: evgeniybal/studiopass (public)"]
+      PR["pull request → ci.yml<br/>build, test, lint, what-if (plan identity)"]
+      MAIN["merge в main → cd.yml"]
+      ENV["environments: dev, prod (approval)"]
     end
-    WEB -- "runs on" --> PLAN
-    WEB -- "uses" --> ID
-    ID -- "Key Vault Secrets User" --> KV
-    ID -- "App Configuration Data Reader" --> AC
-    AC -. "KV reference" .-> KV
-    WEB -- "OpenTelemetry" --> AI
-    AI --> LA
-    You["Ты (az login)"] -- "Secrets Officer, Data Owner" --> KV & AC
-    GH["GitHub Actions (OIDC)"] -- "azd provision / deploy" --> RG
+    subgraph PLAT["Platform stack (подписка, деплоишь ты)"]
+      POL["Policy"]
+      BUD["Budget"]
+      IDS["CI identities + federated credentials"]
+      RGS["RGs dev / prod / platform"]
+    end
+    subgraph DEV["rg-studiopass-dev-gwc-01: workload stack"]
+      LA["log / appi"]
+      IDW["id-web"]
+      KV["Key Vault"]
+      AC["App Configuration"]
+      ASP["App Service Plan B1"] --- WEB["Web App"]
+    end
+    MAIN -- "OIDC: id-studiopass-github-dev" --> DEV
+    ENV -- "approval → OIDC: ...-prod" --> PRODRG["rg-studiopass-prod-gwc-01<br/>тот же стек + deny settings"]
+    IDW -- "Secrets User" --> KV
+    IDW -- "Data Reader" --> AC
+    WEB --> IDW
+    WEB -- "OpenTelemetry" --> LA
       </pre>
-      <p>Что происходит при запросе <code>GET /api/status</code>:</p>
+      <p>Поток изменения — как в компании:</p>
       <pre class="mermaid">
 sequenceDiagram
-    participant U as Браузер
-    participant W as Web App
-    participant IMDS as Managed Identity endpoint
-    participant AC as App Configuration
-    participant KV as Key Vault
-    Note over W: при старте
-    W->>IMDS: токен для App Configuration (AZURE_CLIENT_ID)
-    IMDS-->>W: access token
-    W->>AC: GET ключи Web:*
-    AC-->>W: Web:Greeting, Web:DemoSecret (KV reference)
-    W->>IMDS: токен для Key Vault
-    W->>KV: GET secret demo-secret
-    KV-->>W: значение (остаётся в памяти)
-    U->>W: GET /api/status
-    W-->>U: {greeting, appConfigSecretResolved: true, appSettingSecretResolved: true}
+    participant You as Ты
+    participant GH as GitHub
+    participant CI as ci.yml (plan identity)
+    participant CD as cd.yml
+    participant Dev as dev stack
+    participant Prod as prod stack
+    You->>GH: ветка + pull request
+    GH->>CI: build, test, bicep lint, stack what-if
+    CI-->>GH: комментарий с what-if в PR
+    You->>GH: merge (main защищена)
+    GH->>CD: build once → artifact
+    CD->>Dev: az stack group create (dev) + zip deploy + smoke
+    You->>GH: Run workflow (prod) → Approve
+    CD->>Prod: тот же Bicep + тот же artifact, deny settings
       </pre>
     </section>
 
-    <section id="steps">
-      <h2>5. Шаги<a class="anchor" href="#steps">#</a></h2>
-      <p>Шагов много, но каждый маленький. После каждого — проверка. Ресурсы Azure сначала смотрим в портале, потом описываем в Bicep.</p>
+    <section id="steps-a">
+      <h2>5A. Шаги, часть A: платформа и pipeline<a class="anchor" href="#steps-a">#</a></h2>
+      <p>Каждый шаг маленький, после каждого — проверка. Ресурсы сначала смотрим в портале, потом описываем в Bicep.</p>
 
-      <div class="step" id="step-1">
-        <h3>Шаг 1. Каркас решения: AppHost, ServiceDefaults, Web</h3>
+      <div class="step" id="step-a1">
+        <h3>Шаг A1. Каркас решения: AppHost, ServiceDefaults, Web ✅</h3>
         <p class="goal">Цель: решение собирается и запускается локально через Aspire, в дашборде виден ресурс <code>web</code> и его трассы.</p>
 
         <h4>1.1. Создать проекты и solution</h4>
@@ -423,7 +496,7 @@ dotnet new aspire-servicedefaults -o src/StudioPass.ServiceDefaults
 dotnet new web                    -o src/StudioPass.Web
 dotnet new sln -n StudioPass                 # creates StudioPass.slnx (.NET 10 default format)
 dotnet sln add src/*/*.csproj</code></pre>
-        <p>Шаблоны создают три <strong>несвязанных</strong> проекта. AppHost пока ничего не регистрирует, поэтому если запустить его сейчас, дашборд Aspire откроется пустым. Web — шаблонный «Hello World!» и ничего не знает ни про ServiceDefaults, ни про Aspire.</p>
+        <p>Шаблоны создают три <strong>несвязанных</strong> проекта. AppHost пока ничего не регистрирует, поэтому дашборд Aspire пустой; Web — шаблонный «Hello World!».</p>
 
         <h4>1.2. Связать проекты</h4>
         <pre><code class="language-bash"># Web uses the shared defaults (OpenTelemetry, health checks, resilience)
@@ -448,11 +521,10 @@ app.MapGet("/", () =&gt; "StudioPass скоро откроется");
 app.Run();</code></pre>
         <div class="callout warn">
           <div class="callout-title">Внимание: версии Aspire</div>
-          <p>В Aspire 9 и 13 AppHost строился на SDK <code>Aspire.AppHost.Sdk</code>, который генерирует тип <code>Projects.StudioPass_Web</code>, и проект регистрировали как <code>AddProject&lt;Projects.StudioPass_Web&gt;("web")</code>. Шаблон Aspire 17 создаёт AppHost на обычном <code>Microsoft.NET.Sdk</code> с пакетом <code>Aspire.Hosting.Dotnet</code>: генератора нет, и старый вариант падает с ошибкой <code>CS0234: 'StudioPass_Web' does not exist in the namespace 'Projects'</code>. Регистрация — <code>AddDotnetProject(name, path)</code>. Проверь версию в <code>StudioPass.AppHost.csproj</code>, прежде чем копировать примеры из интернета.</p>
+          <p>В Aspire 9 и 13 AppHost строился на SDK <code>Aspire.AppHost.Sdk</code>, который генерирует тип <code>Projects.StudioPass_Web</code>, и проект регистрировали как <code>AddProject&lt;Projects.StudioPass_Web&gt;("web")</code>. Шаблон Aspire 17 создаёт AppHost на обычном <code>Microsoft.NET.Sdk</code> с пакетом <code>Aspire.Hosting.Dotnet</code>: генератора нет, и старый вариант падает с ошибкой <code>CS0234: 'StudioPass_Web' does not exist in the namespace 'Projects'</code>. Регистрация — <code>AddDotnetProject(name, path)</code>.</p>
         </div>
 
         <h4>1.3. Общие настройки сборки: Directory.Build.props</h4>
-        <p>Файл в корне репозитория автоматически подключается ко всем проектам ниже. Общие настройки живут в одном месте, а не копируются в каждый <code>.csproj</code>.</p>
         <pre><code class="language-xml">&lt;!-- Directory.Build.props --&gt;
 &lt;Project&gt;
   &lt;!-- Shared settings for every project in the solution --&gt;
@@ -465,132 +537,346 @@ app.Run();</code></pre>
     &lt;AnalysisLevel&gt;latest-recommended&lt;/AnalysisLevel&gt;
   &lt;/PropertyGroup&gt;
 &lt;/Project&gt;</code></pre>
-        <p>Затем убираем из всех трёх <code>.csproj</code> строки <code>TargetFramework</code>, <code>Nullable</code> и <code>ImplicitUsings</code> (и опустевшие <code>PropertyGroup</code>): они теперь приходят из <code>Directory.Build.props</code>. В AppHost остаются <code>OutputType</code> и <code>UserSecretsId</code>, в ServiceDefaults — <code>IsAspireSharedProject</code>.</p>
+        <p>Из всех трёх <code>.csproj</code> убираем <code>TargetFramework</code>, <code>Nullable</code>, <code>ImplicitUsings</code>: они приходят из <code>Directory.Build.props</code>.</p>
 
         <h4>1.4. .gitignore</h4>
         <pre><code class="language-bash">dotnet new gitignore --force    # standard .NET ignore list: bin/, obj/, .vs/, *.user ...
-cat &gt;&gt; .gitignore &lt;&lt;'EOF'
-
-# azd environments (subscription IDs, deployment outputs) — local only
-.azure/
-EOF
 git status --short --untracked-files=all   # no bin/ or obj/ in the list</code></pre>
 
         <h4>1.5. Собрать и запустить</h4>
         <pre><code class="language-bash">dotnet build                                  # must pass with zero warnings
 dotnet run --project src/StudioPass.AppHost   # opens the Aspire dashboard</code></pre>
-        <p>В дашборде открой endpoint ресурса <code>web</code>, затем вкладки <strong>Structured logs</strong> и <strong>Traces</strong>: там уже виден запрос к <code>/</code>. Трассы появляются благодаря <code>AddServiceDefaults()</code>: в нём настроен OpenTelemetry, а AppHost передаёт сервису адрес дашборда через переменную <code>OTEL_EXPORTER_OTLP_ENDPOINT</code>. Тот же OpenTelemetry в шаге 7 будет отправлять данные в Application Insights.</p>
-        <p class="check"><code>dotnet build</code> без ошибок и предупреждений; в дашборде Aspire ресурс <code>web</code> в статусе Running, в Traces виден запрос к <code>/</code>; в <code>git status</code> нет <code>bin/</code> и <code>obj/</code>.</p>
+        <p>В дашборде открой endpoint <code>web</code>, затем <strong>Structured logs</strong> и <strong>Traces</strong>. Трассы есть благодаря <code>AddServiceDefaults()</code>: AppHost передаёт сервису адрес дашборда через <code>OTEL_EXPORTER_OTLP_ENDPOINT</code>. Тот же OpenTelemetry в части B будет отправлять данные в Application Insights.</p>
+        <p class="check"><code>dotnet build</code> без ошибок и предупреждений; в дашборде <code>web</code> Running, в Traces виден запрос к <code>/</code>.</p>
       </div>
 
-      <div class="step" id="step-2">
-        <h3>Шаг 2. Портал: Log Analytics и Application Insights руками</h3>
+      <div class="step" id="step-a2">
+        <h3>Шаг A2. Портал: Log Analytics и Application Insights руками</h3>
         <p class="goal">Цель: увидеть настройки ресурсов до того, как описывать их в коде.</p>
-        <p>В портале создай в <code>rg-studiopass-dev</code> Log Analytics workspace, затем Application Insights, привязанный к нему. Посмотри:</p>
-        <ul>
-          <li>у workspace: <em>Usage and estimated costs</em>, <em>Data retention</em>, раздел <em>Logs</em> (пустые таблицы);</li>
-          <li>у Application Insights: <em>Overview</em> → Connection String; <em>Properties</em> → какой workspace; <em>Application map</em>, <em>Transaction search</em>;</li>
-          <li>у любого из них: <em>Export template</em> — так этот ресурс выглядит в ARM JSON.</li>
-        </ul>
-        <p>Затем удали оба ресурса: дальше их создаёт Bicep.</p>
-        <p class="check">Ты можешь ответить, какие поля ты заполнил при создании и какие значения Azure подставил по умолчанию (retention, тип ingestion).</p>
+        <p>В портале создай в <code>rg-studiopass-dev</code> Log Analytics workspace, затем Application Insights, привязанный к нему. Посмотри: у workspace — <em>Usage and estimated costs</em>, <em>Data retention</em>, <em>Logs</em>; у Application Insights — <em>Overview → Connection String</em>, <em>Properties</em>, <em>Application map</em>; у любого — <em>Automation → Export template</em> (так ресурс выглядит в ARM JSON). Затем удали оба.</p>
+        <p class="check">Ты можешь сказать, какие поля заполнил сам, а какие Azure подставил по умолчанию.</p>
       </div>
 
-      <div class="step" id="step-3">
-        <h3>Шаг 3. Первый Bicep: main.bicep, мониторинг, azure.yaml</h3>
-        <p class="goal">Цель: <code>azd provision</code> создаёт Log Analytics и Application Insights из кода.</p>
+      <div class="step" id="step-a3">
+        <h3>Шаг A3. Платформа: resource groups и бюджет как код</h3>
+        <p class="goal">Цель: первый стек уровня подписки создаёт группы с CAF-именами и тегами и берёт под управление бюджет.</p>
         <pre><code class="language-bash">infra/
-  main.bicep               # targetScope = 'subscription': resource group + modules
-  main.parameters.json     # values from azd environment: ${AZURE_ENV_NAME}, ${AZURE_LOCATION}, ${AZURE_PRINCIPAL_ID}
-  modules/
-    monitoring.bicep       # Log Analytics + Application Insights
-azure.yaml</code></pre>
-        <pre><code class="language-ini">// infra/main.bicep (fragment)
+  platform/
+    main.bicep          # targetScope = 'subscription'
+    main.bicepparam     # values; the budget e-mail comes from an environment variable
+bicepconfig.json
+scripts/
+  platform-deploy.sh   # az stack sub create ...</code></pre>
+        <pre><code class="language-ini">// infra/platform/main.bicep (fragment)
 targetScope = 'subscription'
 
+param location string = 'germanywestcentral'
+param regionCode string = 'gwc'
+param environments array = ['dev', 'prod']
+param githubRepo string = 'evgeniybal/studiopass'
+@secure()
+param budgetContactEmail string   // not in git: readEnvironmentVariable() in main.bicepparam
+
+var baseTags = {
+  workload: 'studiopass'
+  owner: 'evgeniybal'
+  costCenter: 'learning'
+  managedBy: 'bicep'
+  repo: 'github.com/${githubRepo}'
+}
+
+resource envGroups 'Microsoft.Resources/resourceGroups@2024-03-01' = [for env in environments: {
+  name: 'rg-studiopass-${env}-${regionCode}-01'
+  location: location
+  tags: union(baseTags, { environment: env })
+}]
+
+resource platformGroup 'Microsoft.Resources/resourceGroups@2024-03-01' = {
+  name: 'rg-studiopass-platform-${regionCode}-01'   // CI identities live here
+  location: location
+  tags: union(baseTags, { environment: 'platform' })
+}
+
+resource budget 'Microsoft.Consumption/budgets@2023-11-01' = {   // API version: check
+  name: 'budget-studiopass'          // same name as in lesson 0: the stack adopts it
+  properties: {
+    category: 'Cost'
+    amount: 30
+    timeGrain: 'Monthly'
+    timePeriod: { startDate: '2026-12-01' }
+    notifications: { /* actual 50/80/100, forecasted 100 — as in lesson 0 */ }
+  }
+}</code></pre>
+        <pre><code class="language-bash"># scripts/platform-deploy.sh (core)
+az stack sub create \
+  --name studiopass-platform \
+  --location germanywestcentral \
+  --template-file infra/platform/main.bicep \
+  --parameters infra/platform/main.bicepparam \
+  --action-on-unmanage detachAll \
+  --deny-settings-mode none \
+  --yes</code></pre>
+        <p>Старую ручную группу <code>rg-studiopass-dev</code> удаляем (<code>az group delete -n rg-studiopass-dev</code>): она пустая, а имя не по CAF.</p>
+        <p class="check">Портал → <strong>Subscriptions → Deployment stacks</strong> (или <code>az stack sub show -n studiopass-platform</code>): в managed resources три группы и бюджет; у групп все теги.</p>
+      </div>
+
+      <div class="step" id="step-a4">
+        <h3>Шаг A4. Платформа: Azure Policy</h3>
+        <p class="goal">Цель: ресурс без тегов или в чужом регионе не создаётся.</p>
+        <p>Сначала портал: <strong>Policy → Definitions</strong>, найди «Require a tag on resource groups», открой JSON — увидишь <code>if</code>/<code>then</code> и эффект. Потом в Bicep:</p>
+        <pre><code class="language-ini">// infra/platform/policy.bicep (fragment, targetScope = 'subscription')
+var requiredTags = ['workload', 'environment', 'owner', 'costCenter', 'managedBy']
+
+resource requireRgTag 'Microsoft.Authorization/policyAssignments@2024-04-01' = [for tag in requiredTags: {
+  name: 'require-rg-tag-${tag}'
+  properties: {
+    displayName: 'StudioPass: require tag ${tag} on resource groups'
+    policyDefinitionId: tenantResourceId('Microsoft.Authorization/policyDefinitions',
+      '96670d01-0a4d-4649-9c89-2d3abc0a5025')   // Require a tag on resource groups (Deny)
+    parameters: { tagName: { value: tag } }
+  }
+}]
+
+resource allowedLocations 'Microsoft.Authorization/policyAssignments@2024-04-01' = {
+  name: 'allowed-locations'
+  properties: {
+    displayName: 'StudioPass: allowed locations'
+    policyDefinitionId: tenantResourceId('Microsoft.Authorization/policyDefinitions',
+      'e56962a6-4747-49cd-b67b-bf8b01975c4c')   // Allowed locations (does NOT cover RGs)
+    parameters: { listOfAllowedLocations: { value: allowedLocationList } }
+  }
+}
+// + 'Allowed locations for resource groups' (e765b5de-...), Key Vault RBAC (Audit), Storage shared key (Audit)</code></pre>
+        <pre><code class="language-bash"># Prove the policy works: this must fail with RequestDisallowedByPolicy
+az group create -n rg-policy-test -l germanywestcentral
+az group create -n rg-policy-test -l westus3 --tags workload=x environment=x owner=x costCenter=x managedBy=x</code></pre>
+        <p class="check">Обе команды падают с <code>RequestDisallowedByPolicy</code>. В портале <strong>Policy → Compliance</strong> видны назначения (оценка существующих ресурсов занимает до ~30 минут).</p>
+      </div>
+
+      <div class="step" id="step-a5">
+        <h3>Шаг A5. Workload-стек: мониторинг, параметры окружений, скрипты</h3>
+        <p class="goal">Цель: окружение dev создаётся, удаляется и снова создаётся одной командой.</p>
+        <pre><code class="language-bash">infra/
+  workload/
+    main.bicep                 # targetScope = 'resourceGroup'
+    env/
+      dev.bicepparam           # environmentName = 'dev', developerPrincipalId = readEnvironmentVariable(...)
+      prod.bicepparam          # environmentName = 'prod', no developer access
+  modules/
+    monitoring.bicep           # Log Analytics + Application Insights
+scripts/
+  infra-whatif.sh  infra-deploy.sh  infra-destroy.sh   # argument: dev | prod</code></pre>
+        <pre><code class="language-ini">// infra/workload/main.bicep (fragment)
+targetScope = 'resourceGroup'
+
+@allowed(['dev', 'prod'])
 param environmentName string
-param location string
-param principalId string = ''   // developer from `az login`; azd fills AZURE_PRINCIPAL_ID
+param location string = resourceGroup().location
+param regionCode string = 'gwc'
 
-var tags = { 'azd-env-name': environmentName, project: 'studiopass' }
-var suffix = uniqueString(subscription().id, environmentName)
+var tags = union(resourceGroup().tags, { managedBy: 'bicep' })   // inherit platform tags
+var name = '${environmentName}-${regionCode}'                      // e.g. dev-gwc
+var unique = take(uniqueString(subscription().id, environmentName), 4)
 
-resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
-  name: 'rg-studiopass-${environmentName}'
+module monitoring '../modules/monitoring.bicep' = {
+  params: {
+    location: location
+    tags: tags
+    logName: 'log-studiopass-${name}-01'
+    appiName: 'appi-studiopass-${name}-01'
+  }
+}</code></pre>
+        <pre><code class="language-bash"># scripts/infra-deploy.sh (core)
+ENV=$1; RG="rg-studiopass-${ENV}-gwc-01"
+DENY=none; [ "$ENV" = prod ] &amp;&amp; DENY=denyWriteAndDelete
+az stack group create --name studiopass-workload --resource-group "$RG" \
+  --template-file infra/workload/main.bicep --parameters "infra/workload/env/${ENV}.bicepparam" \
+  --action-on-unmanage deleteAll --deny-settings-mode "$DENY" ${EXCLUDED:+--deny-settings-excluded-principals "$EXCLUDED"} --yes
+
+# scripts/infra-destroy.sh (core)
+az stack group delete --name studiopass-workload --resource-group "$RG" --action-on-unmanage deleteAll --yes
+# + purge soft-deleted Key Vaults of this environment (appears in part B)</code></pre>
+        <p><code>infra-whatif.sh</code> — предпросмотр изменений стека (команда what-if для стеков — сверить с <code>az stack --help</code> текущей версии CLI; запасной вариант — <code>az deployment group what-if</code> тем же шаблоном).</p>
+        <p class="check"><code>scripts/infra-deploy.sh dev</code> создаёт <code>log-</code> и <code>appi-</code> с тегами; <code>scripts/infra-destroy.sh dev</code> их удаляет, группа остаётся; повторный deploy восстанавливает.</p>
+      </div>
+
+      <div class="step" id="step-a6">
+        <h3>Шаг A6. Платформа: удостоверения CI, federated credentials, роли</h3>
+        <p class="goal">Цель: у GitHub есть три удостоверения без паролей, каждое — с минимальными правами на своё окружение.</p>
+        <p>Сначала портал: <strong>Managed Identities → Create</strong> (можно не создавать), затем у любой identity — <em>Settings → Federated credentials → Add</em>: посмотри, какие поля предлагает сценарий «GitHub Actions deploying Azure resources».</p>
+        <pre><code class="language-ini">// infra/platform/ci-identity.bicep (fragment, scope: rg-studiopass-platform-gwc-01)
+resource ci 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: 'id-studiopass-github-${env}'
   location: location
   tags: tags
 }
 
-module monitoring 'modules/monitoring.bicep' = {
-  scope: rg
-  params: { location: location, tags: tags, suffix: suffix }
+resource fic 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2023-01-31' = {
+  parent: ci
+  name: 'github-${env}'
+  properties: {
+    issuer: 'https://token.actions.githubusercontent.com'
+    subject: env == 'plan'
+      ? 'repo:${githubRepo}:pull_request'          // PR workflows: what-if only
+      : 'repo:${githubRepo}:environment:${env}'    // jobs with `environment: dev|prod`
+    audiences: ['api://AzureADTokenExchange']
+  }
 }</code></pre>
-        <pre><code class="language-yaml"># azure.yaml
-name: studiopass
-infra:
-  provider: bicep
-  path: infra
-services:
-  web:
-    project: ./src/StudioPass.Web
-    language: dotnet
-    host: appservice</code></pre>
-        <pre><code class="language-bash">azd env new dev --location germanywestcentral --subscription "&lt;subscription-id&gt;"
-azd provision --preview     # what-if
-azd provision</code></pre>
-        <p><code>rg-studiopass-dev</code> уже существует (урок 0): ARM-деплой идемпотентен и просто приведёт её к описанию (добавит тег <code>azd-env-name</code>).</p>
-        <p class="check">В портале у группы на вкладке <em>Deployments</em> появились деплой <code>dev</code> и вложенный <code>monitoring</code>; ресурсы созданы. <code>azd env get-values</code> показывает выходы.</p>
+        <table>
+          <thead><tr><th>Удостоверение</th><th>Роли</th><th>Scope</th></tr></thead>
+          <tbody>
+            <tr><td><code>id-studiopass-github-plan</code></td><td>Reader + права на what-if стека (минимальный набор — проверить: Azure Deployment Stack Contributor не даёт создавать ресурсы без прав на них)</td><td>dev</td></tr>
+            <tr><td><code>id-studiopass-github-dev</code></td><td>Contributor; Role Based Access Control Administrator <strong>с условием</strong> (список ролей workload)</td><td>dev</td></tr>
+            <tr><td><code>id-studiopass-github-prod</code></td><td>То же + <strong>Azure Deployment Stack Owner</strong> (deny settings)</td><td>prod</td></tr>
+          </tbody>
+        </table>
+        <p>Список разрешённых ролей в условии на старте: Key Vault Secrets User (<code>4633458b-…</code>), Key Vault Secrets Officer (<code>b86a8fe4-…</code>, только для разработчика в dev), App Configuration Data Reader (<code>516239f1-…</code>), App Configuration Data Owner (<code>5ae67dd6-…</code>). Каждый урок, где сервису нужна новая роль, начинается с изменения платформы — так в компании и выглядит «заявка платформенной команде».</p>
+        <p class="check">В портале у identity видны federated credentials с нужным subject; у групп dev и prod в <em>Access control (IAM)</em> — назначения, у RBAC Administrator в колонке <em>Condition</em> — «View/Edit».</p>
       </div>
 
-      <div class="step" id="step-4">
-        <h3>Шаг 4. Managed identity и Key Vault</h3>
-        <p class="goal">Цель: есть удостоверение <code>id-web</code> и хранилище с RBAC; удостоверение может читать секреты, ты — управлять ими.</p>
-        <p>Сначала в портале открой мастер создания Key Vault (можно не создавать): вкладка <em>Access configuration</em> (RBAC или access policies), soft delete retention, purge protection.</p>
+      <div class="step" id="step-a7">
+        <h3>Шаг A7. GitHub: environments, переменные, защита main</h3>
+        <p class="goal">Цель: prod нельзя задеплоить без подтверждения, а <code>main</code> — изменить без pull request.</p>
+        <pre><code class="language-bash">REPO=evgeniybal/studiopass
+gh api -X PUT repos/$REPO/environments/dev
+gh api -X PUT repos/$REPO/environments/prod --input - &lt;&lt;'EOF'
+{ "reviewers": [ { "type": "User", "id": 13434915 } ],
+  "deployment_branch_policy": { "protected_branches": true, "custom_branch_policies": false } }
+EOF
+
+# identifiers, not secrets
+gh variable set AZURE_TENANT_ID       --body "$(az account show --query tenantId -o tsv)"
+gh variable set AZURE_SUBSCRIPTION_ID --body "$(az account show --query id -o tsv)"
+gh variable set AZURE_PLAN_CLIENT_ID  --body "&lt;client id of id-studiopass-github-plan&gt;"
+gh variable set AZURE_CLIENT_ID --env dev  --body "&lt;client id of id-studiopass-github-dev&gt;"
+gh variable set AZURE_CLIENT_ID --env prod --body "&lt;client id of id-studiopass-github-prod&gt;"</code></pre>
+        <p>Защита <code>main</code> — <strong>ruleset</strong> (Settings → Rules → Rulesets): require a pull request, require status checks (<code>ci</code>), block force pushes. Для одного разработчика число обязательных одобрений PR = 0 (свой PR не одобрить), а для prod-environment разрешаем самоподтверждение.</p>
+        <div class="callout warn">
+          <div class="callout-title">Внимание</div>
+          <p>После включения ruleset прямой push в <code>main</code> запрещён — и тебе, и Claude. Дальше любая правка: ветка → pull request → зелёный CI → merge.</p>
+        </div>
+        <p class="check">Попытка <code>git push origin main</code> отклоняется; в Settings → Environments видны <code>dev</code> и <code>prod</code> (у prod — required reviewer).</p>
+      </div>
+
+      <div class="step" id="step-a8">
+        <h3>Шаг A8. ci.yml: проверки и what-if в pull request</h3>
+        <p class="goal">Цель: каждый PR показывает, что он изменит в Azure.</p>
+        <pre><code class="language-yaml"># .github/workflows/ci.yml (fragment)
+on: pull_request
+permissions:
+  id-token: write        # OIDC token for azure/login
+  contents: read
+  pull-requests: write   # post the what-if comment
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - run: dotnet build --warnaserror &amp;&amp; dotnet test
+      - run: az bicep lint --file infra/workload/main.bicep &amp;&amp; az bicep lint --file infra/platform/main.bicep
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_PLAN_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - run: scripts/infra-whatif.sh dev &gt; whatif.md
+      - run: gh pr comment ${{ github.event.number }} --body-file whatif.md --edit-last || gh pr comment ${{ github.event.number }} --body-file whatif.md
+        env: { GH_TOKEN: ${{ github.token }} }</code></pre>
+        <p class="check">Открой PR с маленьким изменением в Bicep (например, тег): в PR появился комментарий what-if, проверка <code>ci</code> зелёная.</p>
+      </div>
+
+      <div class="step" id="step-a9">
+        <h3>Шаг A9. cd.yml: dev после merge, prod по подтверждению</h3>
+        <p class="goal">Цель: после merge dev обновляется сам; prod поднимается только по ручному запуску с approval.</p>
+        <pre><code class="language-yaml"># .github/workflows/cd.yml (fragment)
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+    inputs:
+      deployProd: { type: boolean, default: false }
+permissions: { id-token: write, contents: read }
+jobs:
+  dev:
+    runs-on: ubuntu-latest
+    environment: dev                 # federated subject: repo:...:environment:dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with: { client-id: ${{ vars.AZURE_CLIENT_ID }}, tenant-id: ${{ vars.AZURE_TENANT_ID }}, subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }} }
+      - run: scripts/infra-deploy.sh dev
+  prod:
+    needs: dev
+    if: github.event_name == 'workflow_dispatch' &amp;&amp; inputs.deployProd
+    runs-on: ubuntu-latest
+    environment: prod                # waits for approval
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with: { client-id: ${{ vars.AZURE_CLIENT_ID }}, tenant-id: ${{ vars.AZURE_TENANT_ID }}, subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }} }
+      - run: EXCLUDED=$(az identity show -g rg-studiopass-platform-gwc-01 -n id-studiopass-github-prod --query principalId -o tsv) scripts/infra-deploy.sh prod</code></pre>
+        <p class="check">Merge PR → job <code>dev</code> зелёный. Actions → cd → Run workflow с <code>deployProd</code> → job <code>prod</code> ждёт Approve → после подтверждения стек prod создан. Попробуй удалить в портале <code>log-studiopass-prod-gwc-01</code> — отказ из-за deny assignment. Затем <code>scripts/infra-destroy.sh prod</code> (под своим логином: deny settings удаляются вместе со стеком).</p>
+        <p>Конец части A: тег <code>lesson-01a</code>.</p>
+      </div>
+    </section>
+
+    <section id="steps-b">
+      <h2>5B. Шаги, часть B: первый сервис<a class="anchor" href="#steps-b">#</a></h2>
+      <p>Каждый шаг — отдельный pull request: what-if в PR, merge, деплой в dev pipeline'ом.</p>
+
+      <div class="step" id="step-b1">
+        <h3>Шаг B1. id-web и Key Vault</h3>
+        <p class="goal">Цель: у Web есть удостоверение, которое может читать секреты; ты (только в dev) — управлять ими.</p>
+        <p>Сначала портал: мастер создания Key Vault (можно не создавать) — <em>Access configuration</em>, soft delete retention, purge protection.</p>
         <pre><code class="language-ini">// infra/modules/keyvault.bicep (fragment)
-resource vault 'Microsoft.KeyVault/vaults@2026-02-01' = {   // API version: check, see theory 3.3
-  name: 'kv-sp-${suffix}'
+resource vault 'Microsoft.KeyVault/vaults@2026-02-01' = {   // API version: check
+  name: vaultName                       // kv-sp-dev-gwc-<unique>
   location: location
   tags: tags
   properties: {
     tenantId: tenant().tenantId
     sku: { family: 'A', name: 'standard' }
-    enableRbacAuthorization: true      // explicit, although it is the default since 2026-02-01
+    enableRbacAuthorization: true       // explicit; default since 2026-02-01; also audited by policy
     softDeleteRetentionInDays: 7
-    // enablePurgeProtection: NOT set in dev — irreversible, breaks `azd down --purge`
+    // enablePurgeProtection: NOT set in dev — irreversible, blocks infra-destroy
   }
 }
 
-var secretsUserRoleId = '4633458b-17de-408a-b874-0445c86b69e6'   // Key Vault Secrets User (check)
+@secure()
+param demoSecretValue string = newGuid()   // generated per deployment, never stored anywhere
 
-resource webCanReadSecrets 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(vault.id, webPrincipalId, secretsUserRoleId)   // deterministic name = idempotent
+resource demoSecret 'Microsoft.KeyVault/vaults/secrets@2026-02-01' = {
+  parent: vault
+  name: 'demo-secret'
+  properties: { value: demoSecretValue }
+}
+
+var secretsUser = '4633458b-17de-408a-b874-0445c86b69e6'
+resource webCanRead 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(vault.id, webPrincipalId, secretsUser)   // deterministic = idempotent
   scope: vault
   properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', secretsUserRoleId)
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', secretsUser)
     principalId: webPrincipalId
     principalType: 'ServicePrincipal'
   }
-}</code></pre>
-        <p>Плюс модуль <code>identity.bicep</code> (<code>Microsoft.ManagedIdentity/userAssignedIdentities</code>, имя <code>id-web-...</code>) и роль <em>Key Vault Secrets Officer</em> для тебя (<code>principalId</code>, тип <code>User</code>). Затем создаём секрет руками: значение секрета не должно попадать ни в Bicep, ни в историю деплоя.</p>
-        <pre><code class="language-bash">azd provision
-KV=$(azd env get-value KEY_VAULT_NAME)
-az keyvault secret set --vault-name "$KV" --name demo-secret --value "$(openssl rand -hex 16)"</code></pre>
-        <p class="check">В портале у хранилища <em>Access control (IAM) → Role assignments</em> видны две роли; секрет <code>demo-secret</code> создан. Попробуй прочитать секрет до выдачи себе роли (закомментируй её): получишь 403 — это control plane против data plane из урока 0.</p>
+}
+// developer gets Key Vault Secrets Officer only if developerPrincipalId is set (dev.bicepparam)</code></pre>
+        <p>В <code>infra-destroy.sh</code> добавляется purge удалённого хранилища этого окружения, иначе имя будет занято 7 дней.</p>
+        <p class="check">В портале у хранилища <em>IAM</em> — роли <code>id-web</code> и твоя (только dev); секрет <code>demo-secret</code> есть. Прочитать значение в prod ты не можешь — нет роли, это и требовалось.</p>
       </div>
 
-      <div class="step" id="step-5">
-        <h3>Шаг 5. App Configuration</h3>
-        <p class="goal">Цель: хранилище настроек без ключей доступа, с одной настройкой и одной ссылкой на Key Vault.</p>
-        <p>Сначала портал: мастер создания App Configuration — тарифы, <em>Access settings</em> (access keys vs Entra ID). Потом Bicep:</p>
+      <div class="step" id="step-b2">
+        <h3>Шаг B2. App Configuration</h3>
+        <p class="goal">Цель: хранилище настроек без ключей доступа: одна настройка и одна ссылка на Key Vault.</p>
         <pre><code class="language-ini">// infra/modules/appconfig.bicep (fragment)
 resource store 'Microsoft.AppConfiguration/configurationStores@2024-06-01' = {   // API version: check
-  name: 'appcs-sp-${suffix}'
+  name: storeName                      // appcs-sp-dev-gwc-<unique>
   location: location
   tags: tags
   sku: { name: 'free' }
-  properties: {
-    disableLocalAuth: true   // no access keys: Entra ID + RBAC only
-  }
+  properties: { disableLocalAuth: true }   // Entra ID + RBAC only
 }
 
 resource greeting 'Microsoft.AppConfiguration/configurationStores/keyValues@2024-06-01' = {
@@ -604,62 +890,74 @@ resource demoSecretRef 'Microsoft.AppConfiguration/configurationStores/keyValues
   name: 'Web:DemoSecret'
   properties: {
     contentType: 'application/vnd.microsoft.appconfig.keyvaultref+json;charset=utf-8'
-    value: '{"uri":"${vaultUri}secrets/demo-secret"}'   // a reference, not the secret value
+    value: '{"uri":"${vaultUri}secrets/demo-secret"}'   // a reference, not the value
   }
 }</code></pre>
-        <p>Роли: <em>App Configuration Data Reader</em> для <code>id-web</code>, <em>App Configuration Data Owner</em> для тебя.</p>
-        <div class="callout warn">
-          <div class="callout-title">Внимание</div>
-          <p>С <code>disableLocalAuth: true</code> деплой ключей (<code>keyValues</code>) идёт через ARM и работает. Но в портале <em>Configuration explorer</em> откроется только после того, как у тебя будет роль Data Owner (или Reader), и в нём нужно выбрать аутентификацию через Entra ID.</p>
-        </div>
-        <p class="check">В портале в <em>Configuration explorer</em> видны оба ключа; у <code>Web:DemoSecret</code> тип «Key Vault reference».</p>
+        <p>Роли: <em>App Configuration Data Reader</em> для <code>id-web</code>, <em>Data Owner</em> для тебя только в dev. Если второе бесплатное хранилище (prod) не создаётся из-за лимита Free — prod берёт Developer (параметр в <code>prod.bicepparam</code>).</p>
+        <p class="check">В портале <em>Configuration explorer</em> (аутентификация через Entra ID) — оба ключа; у <code>Web:DemoSecret</code> тип «Key Vault reference».</p>
       </div>
 
-      <div class="step" id="step-6">
-        <h3>Шаг 6. App Service Plan и Web App</h3>
-        <p class="goal">Цель: приложение с user-assigned identity, app settings и Key Vault reference.</p>
-        <pre><code class="language-bash"># exact runtime string for .NET 10 on Linux
-az webapp list-runtimes --os linux | grep -i dotnet</code></pre>
+      <div class="step" id="step-b3">
+        <h3>Шаг B3. App Service Plan, Web App, diagnostic settings</h3>
+        <p class="goal">Цель: приложение с user-assigned identity, app settings, Key Vault reference и логами в Log Analytics.</p>
+        <p>💰 Первый платный ресурс урока: B1 Linux ≈ 12–14 €/мес (≈ 0,02 €/час).</p>
+        <pre><code class="language-bash">az webapp list-runtimes --os linux | grep -i dotnet   # exact runtime string for .NET 10</code></pre>
         <pre><code class="language-ini">// infra/modules/web.bicep (fragment)
 resource plan 'Microsoft.Web/serverfarms@2024-11-01' = {
-  name: 'asp-sp-${suffix}'
+  name: planName                         // asp-studiopass-dev-gwc-01
   location: location
+  tags: tags
   sku: { name: 'B1' }
   kind: 'linux'
-  properties: { reserved: true }   // reserved = Linux
+  properties: { reserved: true }         // reserved = Linux
 }
 
 resource web 'Microsoft.Web/sites@2024-11-01' = {
-  name: 'app-sp-web-${suffix}'
+  name: webName                          // app-studiopass-web-dev-gwc-<unique>
   location: location
-  tags: union(tags, { 'azd-service-name': 'web' })   // how azd finds the deploy target
+  tags: tags
   identity: { type: 'UserAssigned', userAssignedIdentities: { '${identityId}': {} } }
   properties: {
     serverFarmId: plan.id
     httpsOnly: true
-    keyVaultReferenceIdentity: identityId   // KV references resolve with the user-assigned identity
+    keyVaultReferenceIdentity: identityId
     siteConfig: {
-      linuxFxVersion: 'DOTNETCORE|10.0'      // check with list-runtimes
+      linuxFxVersion: 'DOTNETCORE|10.0'  // check with list-runtimes
       alwaysOn: true
       healthCheckPath: '/health'
       minTlsVersion: '1.2'
       ftpsState: 'Disabled'
       appSettings: [
-        { name: 'AZURE_CLIENT_ID', value: identityClientId }   // picks the user-assigned MI
+        { name: 'AZURE_CLIENT_ID', value: identityClientId }
         { name: 'AppConfig__Endpoint', value: appConfigEndpoint }
         { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }
         { name: 'Web__AppSettingSecret', value: '@Microsoft.KeyVault(VaultName=${vaultName};SecretName=demo-secret)' }
       ]
     }
   }
+}
+
+// no publishing passwords: deploy with an Entra ID token only
+resource scmBasicAuth 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2024-11-01' = {
+  parent: web
+  name: 'scm'
+  properties: { allow: false }
+}
+
+resource webDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+  scope: web
+  name: 'to-log-analytics'
+  properties: {
+    workspaceId: logAnalyticsId
+    logs: [ { categoryGroup: 'allLogs', enabled: true } ]
+  }
 }</code></pre>
-        <p>В <code>main.bicep</code> модули связываются выходами: identity → keyvault/appconfig (роли) → web. ARM сам выстраивает порядок по этим зависимостям.</p>
-        <p class="check">После <code>azd provision</code>: в портале у Web App <em>Settings → Environment variables</em> рядом с <code>Web__AppSettingSecret</code> зелёная отметка «Key vault Reference» (разрешено). Сайт пока отдаёт стандартную заглушку App Service: кода ещё нет.</p>
+        <p class="check">В портале у Web App <em>Environment variables</em>: рядом с <code>Web__AppSettingSecret</code> зелёная отметка «Key vault Reference».</p>
       </div>
 
-      <div class="step" id="step-7">
-        <h3>Шаг 7. Код Web: App Configuration, Key Vault, статус</h3>
-        <p class="goal">Цель: приложение читает настройку и оба секрета и показывает, что всё прочитано, но не показывает значения.</p>
+      <div class="step" id="step-b4">
+        <h3>Шаг B4. Код Web: App Configuration, Key Vault, статус</h3>
+        <p class="goal">Цель: приложение читает настройку и оба секрета и показывает, что всё прочитано, без значений.</p>
         <pre><code class="language-csharp">// src/StudioPass.Web/Program.cs (fragment)
 var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();   // OpenTelemetry (+ Azure Monitor), health checks, resilience
@@ -667,152 +965,129 @@ builder.AddServiceDefaults();   // OpenTelemetry (+ Azure Monitor), health check
 // In Azure: ManagedIdentityCredential via AZURE_CLIENT_ID. Locally: AzureCliCredential (az login).
 var credential = new DefaultAzureCredential();
 
-builder.Configuration.AddAzureAppConfiguration(options => options
+builder.Configuration.AddAzureAppConfiguration(options =&gt; options
     .Connect(new Uri(builder.Configuration["AppConfig:Endpoint"]!), credential)
-    .Select("Web:*")                                    // only this service's keys
-    .ConfigureKeyVault(kv => kv.SetCredential(credential)));
+    .Select("Web:*")
+    .ConfigureKeyVault(kv =&gt; kv.SetCredential(credential)));
 
 var app = builder.Build();
 app.MapDefaultEndpoints();
-app.UseDefaultFiles().UseStaticFiles();                 // wwwroot/index.html: "coming soon" page
+app.UseDefaultFiles().UseStaticFiles();
 
-app.MapGet("/api/status", (IConfiguration config) => new
+app.MapGet("/api/status", (IConfiguration config) =&gt; new
 {
     Greeting = config["Web:Greeting"],
     AppConfigSecretResolved = !string.IsNullOrEmpty(config["Web:DemoSecret"]),
-    // An unresolved App Service KV reference stays as the literal "@Microsoft.KeyVault(...)"
-    AppSettingSecretResolved = config["Web:AppSettingSecret"] is { Length: > 0 } s
+    // an unresolved App Service KV reference stays as the literal "@Microsoft.KeyVault(...)"
+    AppSettingSecretResolved = config["Web:AppSettingSecret"] is { Length: &gt; 0 } s
                                &amp;&amp; !s.StartsWith("@Microsoft.KeyVault"),
 });
 
 app.Run();</code></pre>
-        <p>В <code>ServiceDefaults</code> включаем <code>UseAzureMonitor()</code>, если задан <code>APPLICATIONINSIGHTS_CONNECTION_STRING</code> (в шаблоне Aspire эта строка уже есть закомментированной). Health endpoints из шаблона ServiceDefaults по умолчанию включены только в Development: для health check App Service открываем <code>/health</code> и в Production.</p>
+        <p>В <code>ServiceDefaults</code> — <code>UseAzureMonitor()</code>, если задан <code>APPLICATIONINSIGHTS_CONNECTION_STRING</code>; <code>/health</code> открываем и в Production (в шаблоне — только Development).</p>
         <p class="check">Unit-тест на логику статуса; <code>dotnet build</code> без предупреждений.</p>
       </div>
 
-      <div class="step" id="step-8">
-        <h3>Шаг 8. Локальный запуск против настоящих ресурсов</h3>
+      <div class="step" id="step-b5">
+        <h3>Шаг B5. Локальный запуск против настоящих dev-ресурсов</h3>
         <p class="goal">Цель: на ноутбуке тот же код читает App Configuration и Key Vault в Azure твоим <code>az login</code>.</p>
-        <pre><code class="language-bash"># the endpoint is not a secret, but it is environment-specific: keep it out of git
-dotnet user-secrets --project src/StudioPass.AppHost set AppConfig:Endpoint "$(azd env get-value APP_CONFIG_ENDPOINT)"
+        <pre><code class="language-bash">ENDPOINT=$(az stack group show -g rg-studiopass-dev-gwc-01 -n studiopass-workload \
+  --query "outputs.appConfigEndpoint.value" -o tsv)
+dotnet user-secrets --project src/StudioPass.AppHost set AppConfig:Endpoint "$ENDPOINT"
 dotnet run --project src/StudioPass.AppHost</code></pre>
         <pre><code class="language-csharp">// src/StudioPass.AppHost/AppHost.cs
-var builder = DistributedApplication.CreateBuilder(args);
-
 builder.AddDotnetProject("web", "../StudioPass.Web/StudioPass.Web.csproj")
-    .WithEnvironment("AppConfig__Endpoint", builder.Configuration["AppConfig:Endpoint"]);
-
-builder.Build().Run();</code></pre>
-        <p>Альтернатива — интеграции Aspire для Azure с <code>RunAsExisting</code>: AppHost сам знает о существующем ресурсе. Это удобнее при многих ресурсах; посмотрим, когда их станет больше (проверить).</p>
-        <p class="check"><code>/api/status</code> локально: <code>greeting</code> из App Configuration, <code>appConfigSecretResolved: true</code>. <code>appSettingSecretResolved</code> локально <code>false</code>: Key Vault reference в app settings разрешает только платформа App Service — наглядная разница двух механизмов.</p>
+    .WithEnvironment("AppConfig__Endpoint", builder.Configuration["AppConfig:Endpoint"]);</code></pre>
+        <p class="check">Локально <code>/api/status</code>: <code>greeting</code> из App Configuration, <code>appConfigSecretResolved: true</code>, <code>appSettingSecretResolved: false</code> — ссылку в app settings разрешает только платформа App Service.</p>
       </div>
 
-      <div class="step" id="step-9">
-        <h3>Шаг 9. azd deploy и проверка в Azure</h3>
-        <p class="goal">Цель: код в App Service, телеметрия в Application Insights.</p>
-        <pre><code class="language-bash">azd deploy web
-curl -s "$(azd env get-value WEB_URI)/api/status"</code></pre>
-        <p>Посмотри в портале у Web App: <em>Deployment Center</em> (история деплоев), <em>Log stream</em>, <em>Advanced Tools (Kudu)</em> → Environment (переменные процесса), <em>Health check</em>.</p>
-        <p>Через пару минут в Application Insights → <em>Logs</em>:</p>
-        <pre><code class="language-sql">requests
-| where timestamp > ago(30m)
+      <div class="step" id="step-b6">
+        <h3>Шаг B6. Деплой приложения: build once, deploy many</h3>
+        <p class="goal">Цель: один и тот же артефакт уходит в dev, а после approval — в prod.</p>
+        <pre><code class="language-bash"># scripts/app-deploy.sh (core): web dev
+dotnet publish src/StudioPass.Web -c Release -o out/web
+(cd out/web &amp;&amp; zip -qr ../web.zip .)
+az webapp deploy --resource-group "$RG" --name "$WEB" --src-path out/web.zip --type zip   # Entra token, no SCM password (check)</code></pre>
+        <p>В <code>cd.yml</code> появляется job <code>build</code>: publish → <code>actions/upload-artifact</code>; jobs <code>dev</code> и <code>prod</code> скачивают <strong>тот же</strong> артефакт, деплоят его и делают smoke-тест (<code>curl /api/status</code>).</p>
+        <pre><code class="language-sql">// Application Insights → Logs
+requests
+| where timestamp &gt; ago(30m)
 | summarize count(), avg(duration) by name, resultCode
 
 dependencies
-| where timestamp > ago(30m)
-| summarize count() by target, type, success   // calls to App Configuration, Key Vault, MI endpoint</code></pre>
-        <p class="check"><code>/api/status</code> в Azure: все три поля <code>true</code>; в KQL видны запросы и зависимости к App Configuration и Key Vault.</p>
+| where timestamp &gt; ago(30m)
+| summarize count() by target, type, success   // App Configuration, Key Vault, MI endpoint</code></pre>
+        <p class="check">После merge: <code>/api/status</code> в dev — все три поля <code>true</code>; в KQL видны запросы и зависимости.</p>
       </div>
 
-      <div class="step" id="step-10">
-        <h3>Шаг 10. Bicep → ARM и what-if</h3>
-        <p class="goal">Цель: увидеть, во что превращается Bicep, и как выглядит предпросмотр изменений.</p>
-        <pre><code class="language-bash">az bicep build --file infra/main.bicep --outfile /tmp/main.json   # ARM JSON, never committed
-# change something small, e.g. Web:Greeting, then:
-azd provision --preview</code></pre>
-        <p class="check">Ты можешь показать в ARM JSON, во что превратился <code>module</code> (вложенный <code>Microsoft.Resources/deployments</code>), а в what-if — какое одно свойство изменится.</p>
+      <div class="step" id="step-b7">
+        <h3>Шаг B7. Bicep → ARM JSON и сравнение с AVM</h3>
+        <p class="goal">Цель: увидеть, во что компилируется Bicep, и чем свой модуль отличается от Azure Verified Module.</p>
+        <pre><code class="language-bash">az bicep build --file infra/workload/main.bicep --stdout | less   # ARM JSON; never committed</code></pre>
+        <p>Найди в JSON, во что превратился <code>module</code> (вложенный <code>Microsoft.Resources/deployments</code>). Затем открой README модуля <code>br/public:avm/res/key-vault/vault</code>: сравни параметры по умолчанию (diagnostic settings, private endpoints, locks) со своим <code>keyvault.bicep</code>.</p>
+        <p class="check">Ты можешь объяснить, что AVM делает «из коробки» и почему мы пишем модули сами.</p>
       </div>
 
-      <div class="step" id="step-11">
-        <h3>Шаг 11. GitHub Actions с OIDC</h3>
-        <p class="goal">Цель: push в <code>main</code> разворачивает инфраструктуру и код без секретов.</p>
-        <pre><code class="language-yaml"># .github/workflows/azure-dev.yml (fragment)
-on:
-  push:
-    branches: [main]
-permissions:
-  id-token: write    # allows the job to request a GitHub OIDC token
-  contents: read
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    env:
-      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}          # identifiers, not secrets
-      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
-      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      AZURE_ENV_NAME: ${{ vars.AZURE_ENV_NAME }}
-      AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: Azure/setup-azd@v2
-      - uses: actions/setup-dotnet@v4
-        with: { dotnet-version: '10.0.x' }
-      - run: dotnet test
-      - run: azd auth login --client-id "$AZURE_CLIENT_ID" --federated-credential-provider github --tenant-id "$AZURE_TENANT_ID"
-      - run: azd provision --no-prompt
-      - run: azd deploy --no-prompt</code></pre>
-        <pre><code class="language-bash">azd pipeline config   # creates the CI identity + federated credential, sets GitHub variables</code></pre>
-        <p>Посмотри, что создал azd: в Entra ID → <em>App registrations</em> (или в группе — managed identity) → <em>Certificates &amp; secrets → Federated credentials</em>: issuer и subject. В GitHub → Settings → <em>Secrets and variables → Actions → Variables</em>: только идентификаторы. Проверь, какие роли azd выдал удостоверению CI и на какой scope (проверить: обычно это права на подписку, достаточные для создания ролей).</p>
-        <p class="check">Push в <code>main</code> → workflow зелёный → изменение видно на сайте. В GitHub Secrets нет ни одного пароля Azure.</p>
-      </div>
-
-      <div class="step" id="step-12">
-        <h3>Шаг 12. Финальная проверка и тег</h3>
-        <p class="goal">Цель: урок закрыт по чек-листу.</p>
-        <p>Пройти раздел 8, обновить <code>docs/lessons/progress.md</code>, коммит, тег <code>lesson-01</code>.</p>
-        <p class="check">Все пункты чек-листа отмечены.</p>
+      <div class="step" id="step-b8">
+        <h3>Шаг B8. Prod целиком и завершение урока</h3>
+        <p class="goal">Цель: пройти полный путь до prod и убрать за собой.</p>
+        <p>Run workflow <code>cd</code> с <code>deployProd</code> → Approve → prod: тот же Bicep с <code>prod.bicepparam</code> и тот же артефакт. Проверь: <code>/api/status</code> в prod; у тебя нет ролей на данные prod; ручное изменение в портале отклоняется (deny settings). Затем <code>scripts/infra-destroy.sh prod</code>.</p>
+        <p class="check">Чек-лист раздела 8 пройден; <code>progress.md</code> обновлён; тег <code>lesson-01</code>.</p>
       </div>
     </section>
 
     <section id="pitfalls">
       <h2>6. Типичные ошибки и грабли<a class="anchor" href="#pitfalls">#</a></h2>
       <ul>
-        <li><strong>403 от Key Vault или App Configuration сразу после деплоя</strong> — назначение роли распространяется до нескольких минут. Подожди и перезапусти приложение. Если не прошло — проверь, что роль выдана нужному principal (principal ID удостоверения, а не client ID) и на нужный scope.</li>
-        <li><strong>В переменной лежит текст <code>@Microsoft.KeyVault(...)</code></strong> — ссылку не удалось разрешить: нет роли, не задан <code>keyVaultReferenceIdentity</code> для user-assigned identity, опечатка в имени. Причина видна в портале: Environment variables → статус ссылки.</li>
-        <li><strong>Приложение использует не то удостоверение</strong> — не задан <code>AZURE_CLIENT_ID</code>: <code>ManagedIdentityCredential</code> пытается взять system-assigned identity, которой нет.</li>
-        <li><strong>Локально <code>CredentialUnavailableException</code> или токен не для того tenant</strong> — <code>az login</code> в другом tenant или истёк. Проверь <code>az account show</code>; при нескольких tenant задай <code>AZURE_TENANT_ID</code>.</li>
-        <li><strong>Health check выключает экземпляр</strong> — <code>/health</code> в Production не отвечает 200 (в шаблоне ServiceDefaults endpoints включены только в Development).</li>
-        <li><strong>App Configuration Free: HTTP 429</strong> — превышен дневной лимит. Не читай конфигурацию на каждый запрос; refresh — по sentinel-ключу и с интервалом.</li>
-        <li><strong>Имя Key Vault уже занято</strong> — удалённое хранилище висит в soft delete. <code>az keyvault list-deleted</code>, затем <code>az keyvault purge</code> (или <code>azd down --purge</code>).</li>
-        <li><strong>Роль разработчику в CI</strong> — в pipeline <code>AZURE_PRINCIPAL_ID</code> — это удостоверение CI, а не человек; тип principal <code>User</code> для него не подходит. Роли разработчику выдаём только если тип principal известен (параметр <code>principalType</code>, проверить поведение azd).</li>
-        <li><strong>Выход Bicep с секретом</strong> — выходы видны в истории деплоя. Секреты не выводим; connection string Application Insights допустим (см. 3.6).</li>
+        <li><strong><code>RequestDisallowedByPolicy</code> там, где не ждал</strong> — Azure сам создаёт служебные группы без твоих тегов (<code>DefaultResourceGroup-*</code> для Application Insights из портала, <code>NetworkWatcherRG</code>, <code>MC_*</code> для AKS). Создавай ресурсы через Bicep с явным workspace; для служебных групп — exemption.</li>
+        <li><strong>Политика не сработала сразу</strong> — новое назначение начинает действовать в течение нескольких минут, оценка compliance — до ~30 минут.</li>
+        <li><strong><code>AADSTS70021: No matching federated identity record</code></strong> — subject не совпал: job без <code>environment:</code>, опечатка в имени окружения или репозитория (регистр важен), workflow на <code>pull_request</code> использует не plan-identity.</li>
+        <li><strong>Federated credentials одной identity создаются по одной</strong> — параллельная запись нескольких credentials в одно удостоверение даёт ошибку конфликта; в Bicep — последовательно (<code>dependsOn</code> / <code>@batchSize(1)</code>).</li>
+        <li><strong>Pipeline не может выдать роль</strong> (<code>AuthorizationFailed</code> на <code>roleAssignments/write</code>) — роли нет в условии RBAC Administrator. Исправление — в платформе, не в workload: добавить ID роли в список.</li>
+        <li><strong>Prod-стек падает на deny settings</strong> — у удостоверения нет Azure Deployment Stack Owner (Contributor исключает <code>manageDenySetting</code>), или CI не в <code>excluded principals</code> и сам себе мешает при следующем деплое.</li>
+        <li><strong>403 от Key Vault или App Configuration сразу после деплоя</strong> — назначение роли распространяется до нескольких минут; principal ID ≠ client ID.</li>
+        <li><strong>В переменной текст <code>@Microsoft.KeyVault(...)</code></strong> — ссылка не разрешилась: нет роли, не задан <code>keyVaultReferenceIdentity</code>, опечатка. Причина видна в портале.</li>
+        <li><strong>Имя Key Vault занято</strong> после удаления — хранилище в soft delete: <code>az keyvault list-deleted</code> → <code>az keyvault purge</code> (это делает <code>infra-destroy.sh</code>).</li>
+        <li><strong>Прямой push в <code>main</code> отклонён</strong> — так и задумано после ruleset: ветка → PR.</li>
+        <li><strong>Pull request из форка не получает OIDC-токен</strong> — GitHub не выдаёт <code>id-token</code> workflow'ам из форков; what-if для них не выполнится. Это защита, а не баг.</li>
       </ul>
     </section>
 
     <section id="learning">
       <h2>7. Учебная избыточность<a class="anchor" href="#learning">#</a></h2>
       <div class="callout learning">
-        <div class="callout-title">LEARNING: в проде было бы проще или иначе</div>
+        <div class="callout-title">LEARNING: в компании было бы иначе (или проще)</div>
         <ul>
-          <li><strong>Две ссылки на один секрет</strong> (App Service KV reference и App Configuration KV reference) — только для сравнения. В проде выбирают один механизм.</li>
-          <li><strong>App Configuration для одной настройки</strong> избыточен: хватило бы app setting. Он окупается, когда сервисов много и нужны общие настройки и feature flags — у нас это начнётся с урока 2.</li>
-          <li><strong>Свои Bicep-модули</strong> вместо Azure Verified Modules — чтобы видеть каждое свойство. В проде AVM экономят время и уже содержат лучшие практики.</li>
-          <li><strong>Удостоверение CI с широкими правами</strong> — в проде scope ограничивают группой, а право создавать роли дают через <em>Role Based Access Control Administrator</em> с условием (только конкретные роли).</li>
-          <li><strong>Публичный доступ к Key Vault и App Configuration</strong> — в проде private endpoints и VNet integration у App Service. Для учебного проекта это лишняя стоимость и сложность.</li>
+          <li><strong>Платформа в одной подписке с workload.</strong> В компании — management groups, отдельные подписки на окружения (subscription vending), политики на management group, а платформу деплоит её собственный pipeline, а не человек.</li>
+          <li><strong>Политики по одной.</strong> В компании их собирают в <strong>initiative</strong> и назначают на management group; плюс инициативы безопасности (Microsoft Cloud Security Benchmark) и Defender for Cloud.</li>
+          <li><strong>0 одобрений на PR и самоподтверждение prod.</strong> В команде — минимум один ревьюер, CODEOWNERS, запрет самоподтверждения.</li>
+          <li><strong>Prod на час.</strong> Настоящий prod живёт постоянно; у нас он поднимается для проверки процесса и удаляется ради бюджета.</li>
+          <li><strong>Публичный доступ к Key Vault и App Configuration.</strong> В проде — private endpoints и VNet integration (урок 9, за флагом).</li>
+          <li><strong>Две ссылки на один секрет</strong> (App Service и App Configuration) — только для сравнения.</li>
+          <li><strong>Свои модули</strong> вместо AVM — чтобы видеть каждое свойство.</li>
+          <li><strong>Нет PIM.</strong> В компании временный доступ людей к prod — через Privileged Identity Management (Entra ID P2).</li>
         </ul>
       </div>
     </section>
 
     <section id="done">
       <h2>8. Проверка результата<a class="anchor" href="#done">#</a></h2>
+      <p><strong>Часть A</strong></p>
       <ul class="checklist">
-        <li><code>dotnet build</code> и <code>dotnet test</code> проходят; локально через Aspire <code>/api/status</code> читает App Configuration и Key Vault твоим <code>az login</code>.</li>
-        <li>В <code>rg-studiopass-dev</code>: Log Analytics, Application Insights, <code>id-web</code>, Key Vault (RBAC, retention 7 дней, без purge protection), App Configuration (Free, без access keys), App Service Plan B1 Linux, Web App.</li>
-        <li>Всё это описано в <code>infra/</code> и создаётся <code>azd provision</code>; <code>azd provision --preview</code> на неизменённом коде не показывает изменений.</li>
-        <li><code>/api/status</code> в Azure: <code>greeting</code> из App Configuration, оба секрета разрешены, значений в ответе нет.</li>
-        <li>В Application Insights видны requests и dependencies (KQL из шага 9).</li>
-        <li>Push в <code>main</code> → GitHub Actions (OIDC) → новая версия на сайте; в GitHub нет секретов Azure.</li>
-        <li>В коде, <code>appsettings*.json</code>, выходах Bicep и git нет ни одного секрета.</li>
+        <li>Платформенный стек: группы dev, prod, platform с тегами; бюджет; удостоверения CI с federated credentials и ролями на свою группу.</li>
+        <li>Группа без тегов и группа в другом регионе не создаются (<code>RequestDisallowedByPolicy</code>).</li>
+        <li><code>infra-deploy.sh dev</code> / <code>infra-destroy.sh dev</code> работают туда-обратно; группа остаётся.</li>
+        <li>PR показывает what-if комментарием; прямой push в <code>main</code> запрещён; после merge dev обновляется pipeline'ом.</li>
+        <li>Prod — только после Approve; ручное удаление ресурса prod в портале отклоняется.</li>
+      </ul>
+      <p><strong>Часть B</strong></p>
+      <ul class="checklist">
+        <li>Локально через Aspire <code>/api/status</code> читает App Configuration и Key Vault твоим <code>az login</code>.</li>
+        <li>В dev: <code>id-web</code>, Key Vault (RBAC, без purge protection), App Configuration (без access keys), App Service B1 с diagnostic settings; всё создано стеком.</li>
+        <li><code>/api/status</code> в dev и prod: все поля <code>true</code>, значений секретов нет; у тебя нет ролей на данные prod.</li>
+        <li>В Application Insights видны requests и dependencies.</li>
+        <li>В коде, выходах Bicep, git и GitHub нет ни одного секрета; ID подписки и tenant — только в переменных GitHub.</li>
+        <li>Prod удалён после проверки.</li>
       </ul>
     </section>
 
@@ -821,86 +1096,103 @@ jobs:
       <p>Сначала ответь своими словами, потом раскрой ответ.</p>
 
       <details class="qa">
-        <summary>Как приложение в Azure получает секреты без хранения паролей?</summary>
+        <summary>Как в компании разделены платформенная команда и продуктовые команды в Azure? Что такое landing zone?</summary>
         <div class="answer">
-          <p>Через managed identity: у приложения есть удостоверение в Entra ID, платформа выдаёт ему токены через локальный endpoint, а доступ к Key Vault даётся ролью RBAC. В коде — <code>DefaultAzureCredential</code> или <code>ManagedIdentityCredential</code>, никаких connection strings с ключами.</p>
-          <p>В StudioPass у Web user-assigned identity <code>id-web</code> с ролями <em>Key Vault Secrets User</em> и <em>App Configuration Data Reader</em>; в app settings только endpoint и client ID — это не секреты.</p>
+          <p>Платформа владеет management groups, подписками, сетью, политиками, бюджетами и удостоверениями CI; продуктовая команда получает подписку или resource group с правами Contributor и ограничениями. Azure Landing Zones — эталонная архитектура CAF для этого: иерархия management groups, политики на уровнях, subscription vending.</p>
+          <p>В StudioPass — уменьшенная копия: платформенный стек на подписке создаёт группы, политики, бюджет и CI identities; workload-стек живёт в своей группе и деплоится pipeline'ом.</p>
         </div>
       </details>
 
       <details class="qa">
-        <summary>System-assigned или user-assigned managed identity — когда какую?</summary>
+        <summary>Как запретить создавать ресурсы без тегов или в «чужом» регионе?</summary>
         <div class="answer">
-          <p>System-assigned живёт и умирает с ресурсом — просто, когда у ресурса свои права. User-assigned — отдельный ресурс: можно выдать роли до создания приложения, привязать к нескольким ресурсам, сохранить права при пересоздании ресурса.</p>
-          <p>У нас user-assigned: Bicep сначала создаёт удостоверение и роли, потом Web App, поэтому приложение не стартует без прав, а Key Vault references разрешаются с первого запуска.</p>
+          <p>Azure Policy с эффектом Deny: встроенные «Require a tag on resource groups», «Allowed locations» и отдельно «Allowed locations for resource groups» (первая группы не проверяет). Проверка выполняется в ARM для любого клиента; существующие ресурсы Deny не удаляет, а помечает как non-compliant. Тег можно и дописывать автоматически эффектом Modify (например, наследовать с группы).</p>
         </div>
       </details>
 
       <details class="qa">
-        <summary>Что такое Key Vault reference и когда приложение подхватывает новую версию секрета?</summary>
+        <summary>Чем RBAC отличается от Azure Policy?</summary>
         <div class="answer">
-          <p>App setting вида <code>@Microsoft.KeyVault(VaultName=...;SecretName=...)</code>: платформа App Service читает секрет своим удостоверением и подставляет значение в переменную окружения. Код о Key Vault не знает.</p>
-          <p>Если в ссылке указана версия — значение не меняется, пока не поменяешь ссылку. Без версии — платформа периодически перечитывает секрет (интервал — проверить в документации); быстрее — перезапуск или вызов API refresh. Важно: значение живёт в переменной окружения процесса, поэтому новое значение приложение увидит только после перезапуска процесса.</p>
+          <p>RBAC — <em>кто</em> может выполнить действие; Policy — <em>каким</em> может быть результат, независимо от того, кто действует. Owner с полными правами всё равно не создаст ресурс в запрещённом регионе.</p>
         </div>
       </details>
 
       <details class="qa">
-        <summary>Чем Key Vault reference в App Service отличается от Key Vault reference в App Configuration?</summary>
+        <summary>Что такое deployment stack и чем он отличается от обычного ARM-деплоя?</summary>
         <div class="answer">
-          <p>В App Service секрет читает платформа до старта процесса; приложение видит обычную переменную. В App Configuration ссылку разрешает само приложение через провайдер .NET и своё удостоверение; можно настроить периодическое обновление секретов без перезапуска.</p>
-          <p>В StudioPass есть оба — <code>Web:AppSettingSecret</code> и <code>Web:DemoSecret</code> — и локально видно разницу: первый разрешается только в Azure.</p>
+          <p>Стек — ресурс Azure, который помнит, какие ресурсы он создал. Убрал ресурс из шаблона — стек его удалит (<code>deleteAll</code>/<code>deleteResources</code>) или отвяжет (<code>detachAll</code>); удаление стека удаляет всё окружение. Обычный деплой в Incremental-режиме об этом не знает, а Complete удаляет всё лишнее в группе без разбора. Плюс deny settings.</p>
+          <p>У нас workload — стек с <code>deleteAll</code> (Bicep = реальность), платформа — с <code>detachAll</code> (чтобы случайно не удалить группу со всем содержимым).</p>
+        </div>
+      </details>
+
+      <details class="qa">
+        <summary>Как защитить prod от ручных изменений в портале?</summary>
+        <div class="answer">
+          <p>Deny settings стека (<code>denyWriteAndDelete</code>): Azure создаёт deny assignment, который сильнее RBAC-разрешений, — даже Owner не изменит ресурсы стека. Pipeline-удостоверение указывается в исключениях. Альтернативы: resource locks (грубее), отсутствие ролей у людей + PIM.</p>
+          <p>Нюанс: Contributor не умеет управлять deny settings — нужна роль Azure Deployment Stack Owner.</p>
         </div>
       </details>
 
       <details class="qa">
         <summary>Как настроить CI/CD в Azure без хранения секретов в GitHub?</summary>
         <div class="answer">
-          <p>Workload identity federation (OIDC). У удостоверения CI в Entra ID — federated credential с issuer GitHub и subject «этот репозиторий, эта ветка». Job получает JWT от GitHub, обменивает его на токен Azure; в GitHub хранятся только client ID, tenant ID и subscription ID.</p>
-          <p>У нас это настроено через <code>azd pipeline config</code>; workflow вызывает <code>azd auth login --federated-credential-provider github</code>, нужен <code>permissions: id-token: write</code>.</p>
+          <p>Workload identity federation: у удостоверения в Entra ID (у нас — user-assigned managed identity) federated credential с issuer GitHub и subject, привязанным к репозиторию и environment. Job получает JWT от GitHub и обменивает его на токен Azure; в GitHub — только client ID, tenant ID, subscription ID. Нужен <code>permissions: id-token: write</code>.</p>
         </div>
       </details>
 
       <details class="qa">
-        <summary>Как работает DefaultAzureCredential и стоит ли использовать его в проде?</summary>
+        <summary>Как дать pipeline право выдавать роли, но не любые?</summary>
         <div class="answer">
-          <p>Цепочка: environment → workload identity → managed identity → инструменты разработчика (VS, Azure CLI, azd, PowerShell). Первый, кто вернул токен, побеждает. Один код работает и на ноутбуке, и в Azure.</p>
-          <p>В проде лучше явная <code>ManagedIdentityCredential</code> или <code>AZURE_TOKEN_CREDENTIALS=prod</code>: быстрее старт, понятнее ошибки, нет риска случайно взять «чужие» учётные данные.</p>
+          <p>Role Based Access Control Administrator с условием (ABAC, <code>conditionVersion 2.0</code>): создавать и удалять назначения можно только для ролей из списка GUID. Scope — только группа окружения. User Access Administrator без условия позволил бы выдать себе Owner.</p>
+        </div>
+      </details>
+
+      <details class="qa">
+        <summary>Как устроено продвижение изменений dev → prod и где в нём approval?</summary>
+        <div class="answer">
+          <p>PR с what-if и проверками → merge в защищённую <code>main</code> → автоматический деплой в dev и smoke-тест → ручной запуск prod, job с <code>environment: prod</code> ждёт required reviewer → тот же Bicep с параметрами prod и <strong>тот же артефакт</strong> (build once, deploy many). Federated credential prod доверяет только job'ам этого environment, поэтому без approval токен Azure для prod не получить.</p>
+        </div>
+      </details>
+
+      <details class="qa">
+        <summary>Как приложение в Azure получает секреты без хранения паролей?</summary>
+        <div class="answer">
+          <p>Managed identity + роль RBAC на Key Vault; в коде <code>DefaultAzureCredential</code> или <code>ManagedIdentityCredential</code>. У Web — user-assigned <code>id-web</code> с Key Vault Secrets User и App Configuration Data Reader; в app settings только endpoint и client ID.</p>
+        </div>
+      </details>
+
+      <details class="qa">
+        <summary>System-assigned или user-assigned managed identity — когда какую?</summary>
+        <div class="answer">
+          <p>System-assigned — просто, живёт с ресурсом. User-assigned — роли до создания приложения, одно удостоверение на несколько ресурсов, права переживают пересоздание. У нас user-assigned и для сервисов, и для CI (federated credentials).</p>
+        </div>
+      </details>
+
+      <details class="qa">
+        <summary>Что такое Key Vault reference и когда приложение подхватывает новую версию секрета?</summary>
+        <div class="answer">
+          <p>App setting <code>@Microsoft.KeyVault(...)</code>: платформа App Service читает секрет удостоверением приложения и подставляет значение в переменную окружения. Ссылка с версией — значение фиксировано; без версии — периодически перечитывается (интервал — проверить), быстрее — перезапуск или API refresh. Процесс увидит новое значение только после перезапуска. В App Configuration ссылку разрешает само приложение.</p>
         </div>
       </details>
 
       <details class="qa">
         <summary>Key Vault: RBAC или access policies? Soft delete и purge protection?</summary>
         <div class="answer">
-          <p>RBAC: единая модель прав Azure, гранулярность до отдельного секрета, PIM, аудит; с API 2026-02-01 — модель по умолчанию для новых хранилищ. Access policies — устаревшая модель внутри хранилища.</p>
-          <p>Soft delete всегда включён: удалённое можно восстановить 7–90 дней. Purge protection запрещает окончательное удаление до конца retention и необратима. В проде — включена; у нас в dev выключена, иначе <code>azd down --purge</code> не очистит хранилище.</p>
+          <p>RBAC — единая модель прав Azure, до отдельного секрета, с PIM и аудитом; с API 2026-02-01 — по умолчанию. Soft delete всегда включён. Purge protection необратима: в prod — обязательна, у нас в dev выключена, иначе окружение не удалить начисто.</p>
         </div>
       </details>
 
       <details class="qa">
         <summary>Что хранить в app settings, что в App Configuration, что в Key Vault?</summary>
         <div class="answer">
-          <p>App settings — то, что нужно процессу для старта и меняется вместе с инфраструктурой (endpoint'ы, client ID). App Configuration — общие для сервисов настройки и feature flags, которые меняют без передеплоя. Key Vault — секреты, с аудитом и ротацией.</p>
+          <p>App settings — то, что нужно для старта и меняется с инфраструктурой. App Configuration — общие настройки и feature flags, меняемые без передеплоя. Key Vault — секреты.</p>
         </div>
       </details>
 
       <details class="qa">
-        <summary>Какой тариф App Service выбрать и чего нет в Basic?</summary>
+        <summary>Почему CAF-именование и теги — это не бюрократия?</summary>
         <div class="answer">
-          <p>Free/Shared — попробовать. Basic — выделенные машины, Always On, ручное масштабирование, но нет deployment slots и autoscale. Standard — слоты, autoscale, backups. Premium — производительность, больше экземпляров, zone redundancy. Мы на B1 Linux; для урока со слотами поднимем до S1 на время урока.</p>
-        </div>
-      </details>
-
-      <details class="qa">
-        <summary>Bicep и ARM: в чём разница, и что такое what-if?</summary>
-        <div class="answer">
-          <p>Bicep компилируется в ARM JSON; развёртывает всё тот же Azure Resource Manager. Bicep короче, типизирован, есть модули и подсказки. Источник истины — сам Azure, отдельного state нет. What-if показывает, что изменится, до деплоя; деплой идемпотентен, режим Incremental не трогает ресурсы вне шаблона.</p>
-        </div>
-      </details>
-
-      <details class="qa">
-        <summary>Connection string Application Insights — это секрет?</summary>
-        <div class="answer">
-          <p>По нему можно только отправлять телеметрию, читать — нельзя, поэтому его обычно держат в app settings. Риск — кто-то может засорить телеметрию. Для строгой защиты отключают локальную аутентификацию приёма и требуют Entra ID (роль <em>Monitoring Metrics Publisher</em>).</p>
+          <p>По имени видно тип, продукт, окружение и регион — в инциденте не надо гадать, что это за ресурс. По тегам Cost analysis разбивает счёт по продуктам и окружениям, а Policy проверяет, что у каждого ресурса есть владелец. Детерминированные имена (суффикс из <code>uniqueString</code>) делают пересоздание окружения предсказуемым.</p>
         </div>
       </details>
     </section>
@@ -908,32 +1200,29 @@ jobs:
     <section id="cleanup">
       <h2>10. Уборка и стоимость<a class="anchor" href="#cleanup">#</a></h2>
       <table>
-        <thead><tr><th>Ресурс</th><th>Примерная цена</th><th>Что делать после урока</th></tr></thead>
+        <thead><tr><th>Ресурс</th><th>Примерная цена</th><th>Что делать</th></tr></thead>
         <tbody>
-          <tr><td>App Service Plan B1 Linux</td><td>≈ 12–14 €/мес, ≈ 0,02 €/час (проверить)</td><td>Главная статья расходов урока. Если перерыв больше недели — <code>azd down --purge</code> и потом <code>azd up</code> (всё пересоздаётся из кода)</td></tr>
+          <tr><td>Платформа: группы, политики, бюджет, CI identities</td><td>0</td><td>Оставить на весь курс</td></tr>
+          <tr><td>App Service Plan B1 Linux (dev)</td><td>≈ 12–14 €/мес, ≈ 0,02 €/час (проверить)</td><td>Главная статья расходов. При перерыве больше нескольких дней — <code>scripts/infra-destroy.sh dev</code>, потом <code>infra-deploy.sh dev</code></td></tr>
           <tr><td>Log Analytics + Application Insights</td><td>≈ 0 в пределах бесплатного объёма</td><td>Оставить</td></tr>
-          <tr><td>Key Vault Standard</td><td>Копейки за операции</td><td>Оставить</td></tr>
-          <tr><td>App Configuration Free</td><td>0</td><td>Оставить</td></tr>
-          <tr><td>Managed identity, роли</td><td>0</td><td>Оставить</td></tr>
+          <tr><td>Key Vault, App Configuration Free, identities</td><td>≈ 0</td><td>Оставить</td></tr>
+          <tr><td><strong>Весь prod</strong></td><td>Удваивает расходы, пока поднят</td><td><code>scripts/infra-destroy.sh prod</code> сразу после проверки</td></tr>
         </tbody>
       </table>
-      <p>После <code>azd down --purge</code> секрет <code>demo-secret</code> нужно будет создать заново (шаг 4): это хорошая проверка, что всё остальное восстанавливается из кода.</p>
     </section>
 
     <section id="links">
       <h2>11. Ссылки<a class="anchor" href="#links">#</a></h2>
       <ul>
-        <li><a href="https://learn.microsoft.com/azure/app-service/overview">App Service overview</a> · <a href="https://learn.microsoft.com/azure/app-service/overview-hosting-plans">App Service plans</a></li>
-        <li><a href="https://learn.microsoft.com/azure/app-service/configure-language-dotnetcore">Configure an ASP.NET Core app for App Service</a></li>
-        <li><a href="https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/overview">Managed identities for Azure resources</a></li>
-        <li><a href="https://learn.microsoft.com/dotnet/azure/sdk/authentication/credential-chains">Credential chains in Azure.Identity (.NET)</a></li>
-        <li><a href="https://learn.microsoft.com/azure/key-vault/general/rbac-guide">Key Vault: Azure RBAC</a> · <a href="https://learn.microsoft.com/azure/key-vault/general/access-control-default">RBAC as default (API 2026-02-01)</a> · <a href="https://learn.microsoft.com/azure/key-vault/general/soft-delete-overview">Soft delete</a></li>
-        <li><a href="https://learn.microsoft.com/azure/app-service/app-service-key-vault-references">Key Vault references in App Service</a></li>
-        <li><a href="https://learn.microsoft.com/azure/azure-app-configuration/overview">App Configuration overview</a> · <a href="https://learn.microsoft.com/azure/azure-app-configuration/use-key-vault-references-dotnet-core">KV references in App Configuration (.NET)</a> · <a href="https://learn.microsoft.com/azure/azure-app-configuration/faq">FAQ: tiers and limits</a></li>
-        <li><a href="https://learn.microsoft.com/azure/azure-monitor/app/opentelemetry-enable">Azure Monitor OpenTelemetry Distro</a></li>
-        <li><a href="https://learn.microsoft.com/azure/azure-resource-manager/bicep/overview">Bicep overview</a> · <a href="https://learn.microsoft.com/azure/azure-resource-manager/bicep/deploy-what-if">What-if</a></li>
-        <li><a href="https://learn.microsoft.com/azure/developer/azure-developer-cli/azd-schema">azure.yaml schema</a> · <a href="https://learn.microsoft.com/azure/developer/azure-developer-cli/pipeline-github-actions">azd + GitHub Actions</a></li>
-        <li><a href="https://docs.github.com/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-azure">GitHub: OIDC in Azure</a></li>
+        <li><a href="https://learn.microsoft.com/azure/cloud-adoption-framework/ready/landing-zone/">Azure Landing Zones</a> · <a href="https://learn.microsoft.com/azure/cloud-adoption-framework/ready/azure-best-practices/resource-naming">CAF: naming</a> · <a href="https://learn.microsoft.com/azure/cloud-adoption-framework/ready/azure-best-practices/resource-abbreviations">CAF: abbreviations</a> · <a href="https://learn.microsoft.com/azure/cloud-adoption-framework/ready/azure-best-practices/resource-tagging">CAF: tagging</a></li>
+        <li><a href="https://learn.microsoft.com/azure/governance/policy/overview">Azure Policy overview</a> · <a href="https://learn.microsoft.com/azure/governance/policy/concepts/effect-basics">Policy effects</a> · <a href="https://learn.microsoft.com/azure/governance/policy/samples/built-in-policies">Built-in policies</a></li>
+        <li><a href="https://learn.microsoft.com/azure/azure-resource-manager/bicep/overview">Bicep</a> · <a href="https://learn.microsoft.com/azure/azure-resource-manager/bicep/deployment-stacks">Deployment stacks</a> · <a href="https://learn.microsoft.com/cli/azure/stack/group">az stack group</a> · <a href="https://learn.microsoft.com/azure/azure-resource-manager/bicep/bicep-config-linter">Bicep linter</a> · <a href="https://azure.github.io/Azure-Verified-Modules/">Azure Verified Modules</a></li>
+        <li><a href="https://learn.microsoft.com/entra/workload-id/workload-identity-federation-create-trust-user-assigned-managed-identity">Federated credentials on a user-assigned managed identity</a> · <a href="https://docs.github.com/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-azure">GitHub: OIDC in Azure</a> · <a href="https://docs.github.com/actions/reference/deployments-and-environments">GitHub environments</a></li>
+        <li><a href="https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-examples">Delegate role assignments with conditions</a> · <a href="https://learn.microsoft.com/azure/role-based-access-control/built-in-roles">Built-in roles</a></li>
+        <li><a href="https://learn.microsoft.com/azure/app-service/overview-hosting-plans">App Service plans</a> · <a href="https://learn.microsoft.com/azure/app-service/configure-language-dotnetcore">ASP.NET Core on App Service</a> · <a href="https://learn.microsoft.com/azure/app-service/app-service-key-vault-references">Key Vault references</a> · <a href="https://learn.microsoft.com/azure/app-service/configure-basic-auth-disable">Disable basic auth</a></li>
+        <li><a href="https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/overview">Managed identities</a> · <a href="https://learn.microsoft.com/dotnet/azure/sdk/authentication/credential-chains">Credential chains (.NET)</a></li>
+        <li><a href="https://learn.microsoft.com/azure/key-vault/general/rbac-guide">Key Vault RBAC</a> · <a href="https://learn.microsoft.com/azure/key-vault/general/access-control-default">RBAC as default (2026-02-01)</a> · <a href="https://learn.microsoft.com/azure/azure-app-configuration/overview">App Configuration</a> · <a href="https://learn.microsoft.com/azure/azure-app-configuration/faq">App Configuration FAQ</a></li>
+        <li><a href="https://learn.microsoft.com/azure/azure-monitor/app/opentelemetry-enable">Azure Monitor OpenTelemetry Distro</a> · <a href="https://learn.microsoft.com/azure/azure-monitor/essentials/diagnostic-settings">Diagnostic settings</a></li>
       </ul>
     </section>
 
