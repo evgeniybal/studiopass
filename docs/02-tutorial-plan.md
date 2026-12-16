@@ -37,13 +37,13 @@ flowchart LR
 
 | Урок | Объём | Вечеров (по 2–3 часа) |
 |---|---|---|
-| 0–1 | Подготовка и фундамент | 3–4 |
+| 0–1 | Подготовка и фундамент (платформа, pipeline, первый сервис) | 5–6 |
 | 2–5 | Ядро P1 | 8–10 |
 | 6–8 | Сообщения и саги | 8–10 |
 | 9–11 | Безопасность, поток, наблюдаемость | 6–8 |
 | 12–13 | Бонус и финал | 4–6 |
 | 14 | Миграция на Terraform (по желанию) | 3–4 |
-| **Итого** | | **~30–40 вечеров** (+3–4 на урок 14) |
+| **Итого** | | **~32–42 вечера** (+3–4 на урок 14) |
 
 ---
 
@@ -53,14 +53,14 @@ flowchart LR
 
 **Что делаем:**
 
-- Подписка Azure, resource group `rg-studiopass-dev`, **budget alert** (например, 30 € с уведомлениями на 50%, 80%, 100%).
+- Подписка Azure, **budget alert** (например, 30 € с уведомлениями на 50%, 80%, 100%). Resource groups и бюджет как код появятся в уроке 1 (платформенный слой).
 - Регистрация resource providers (`Microsoft.App`, `Microsoft.DocumentDB`, `Microsoft.ServiceBus`, `Microsoft.EventGrid` и другие).
-- Инструменты: .NET 10 SDK, Azure CLI, Azure Developer CLI (`azd`), Azure Functions Core Tools v4, Docker Desktop, Bicep, Node.js LTS, .NET Aspire workload/templates, Python 3.12 (для урока 12), VS Code или Rider с расширениями Azure.
+- Инструменты: .NET 10 SDK, Azure CLI (с Bicep: `az bicep install`), GitHub CLI (`gh`), Azure Functions Core Tools v4, Docker Desktop, Bicep, Node.js LTS, .NET Aspire workload/templates, Python 3.12 (для урока 12), VS Code или Rider с расширениями Azure.
 - GitHub-репозиторий `studiopass`, `CLAUDE.md` и эта спецификация в `docs/`.
 
 **Темы:** подписки, resource groups, resource providers, Cost Management, регионы (проверить, где есть Flex Consumption).
 
-**Готово, когда:** `az account show`, `azd version`, `func --version`, `dotnet --version` работают; бюджет настроен; репозиторий создан.
+**Готово, когда:** `az account show`, `az bicep version`, `gh auth status`, `func --version`, `dotnet --version` работают; бюджет настроен; репозиторий создан.
 
 **Вопросы с собеседований:**
 - Чем отличаются subscription, resource group и management group?
@@ -68,34 +68,60 @@ flowchart LR
 
 ---
 
-## Урок 1. Фундамент: каркас, IaC, первый деплой
+## Урок 1. Фундамент: платформа, процесс доставки, первый сервис
 
-**Бизнес-задача.** Школе нужен сайт. Пока это пустая страница «StudioPass скоро откроется». Но выкатываться она должна так же, как будет выкатываться вся будущая система: из кода, автоматически, без секретов.
+**Бизнес-задача.** Школе нужен сайт. Пока это пустая страница «StudioPass скоро откроется». Но выкатываться она должна так же, как будет выкатываться вся будущая система и как это делают в компании: из кода, через pull request с предпросмотром изменений, автоматически в dev, с подтверждением в prod, без единого секрета. Подход описан в [ADR-0001](adr/0001-infrastructure-delivery.md).
+
+Урок большой, поэтому он в двух частях. Каждая заканчивается работающим результатом.
+
+### Часть A. Платформа и процесс доставки
 
 **Что строим:**
 
-- Solution: `AppHost` (Aspire), `ServiceDefaults` (OpenTelemetry, health checks, resilience), `Web` (ASP.NET Core BFF, отдаёт заглушку SPA).
-- Bicep: Log Analytics, Application Insights, Key Vault, App Configuration, user-assigned managed identity, App Service Plan (B1) + Web App.
-- `azure.yaml` для `azd`, первый `azd up`.
-- GitHub Actions: федеративные учётные данные (OIDC), workflow build → deploy.
-- В Web: чтение настройки из App Configuration и секрета из Key Vault через managed identity (`DefaultAzureCredential`). Страница показывает «настройка прочитана» и не показывает сам секрет.
+- Solution: `AppHost` (Aspire), `ServiceDefaults` (OpenTelemetry, health checks, resilience), `Web` (ASP.NET Core, заглушка). `Directory.Build.props`, `.gitignore`.
+- **Платформенный слой** `infra/platform/main.bicep` (scope — подписка, `az stack sub create`, деплоит человек с правами Owner): resource groups `rg-studiopass-dev-gwc-01` и `rg-studiopass-prod-gwc-01`; назначения **Azure Policy** (регионы, обязательные теги, Key Vault RBAC, Storage без shared key); бюджет как код; удостоверения CI `id-studiopass-github-dev/prod` (user-assigned MI) с **federated credentials** на GitHub environments и ролями только на свою группу.
+- **Workload-стек** `infra/workload/main.bicep` (scope — resource group, **deployment stack**): пока только Log Analytics + Application Insights. `env/dev.bicepparam`, `env/prod.bicepparam`, `bicepconfig.json`.
+- **CAF-именование и теги**.
+- Скрипты `scripts/` — те же команды, что в CI: `platform-deploy`, `infra-whatif`, `infra-deploy`, `infra-destroy`.
+- **GitHub**: environments `dev` и `prod` (approval), защита ветки `main`, переменные (ID подписки, tenant, client ID — не секреты).
+- **`ci.yml`** (pull request): сборка, тесты, `bicep lint`, stack what-if комментарием в PR. **`cd.yml`** (merge в `main`): стек dev; prod — `workflow_dispatch` + approval.
+
+**Готово, когда:** PR показывает what-if комментарием; после merge стек dev обновляется pipeline'ом; ресурс без обязательных тегов не создаётся (Policy); `scripts/infra-destroy.sh dev` удаляет всё, `infra-deploy.sh dev` возвращает.
+
+### Часть B. Первый сервис: App Service, Key Vault, App Configuration
+
+**Что строим:**
+
+- В workload-стеке: user-assigned managed identity `id-web`, Key Vault (RBAC, без purge protection в dev), App Configuration (Free, без access keys), App Service Plan (B1 Linux) + Web App, роли; diagnostic settings в Log Analytics.
+- В Web: чтение настройки из App Configuration и секрета из Key Vault через managed identity (`DefaultAzureCredential`). Страница показывает «настройка прочитана» и не показывает сам секрет. Два механизма ссылок на Key Vault (App Service и App Configuration) — для сравнения.
+- Локальный запуск против настоящих dev-ресурсов (`az login`, роли разработчику только в dev).
+- `cd.yml`: сборка один раз → zip deploy в dev → smoke-тест; тот же артефакт — в prod после approval. Проверка prod с deny settings, затем удаление prod.
+
+**Готово, когда:** push в `main` → через несколько минут страница обновилась в dev; prod поднимается и проверяется по approval и удаляется; в коде и в GitHub нет ни одного секрета; в Application Insights видны запросы.
 
 **Темы Azure:**
 
-- **App Service**: планы и тиры (Free, Basic, Standard, Premium), Linux vs Windows, app settings, connection strings, **Key Vault references**, диагностические логи, Kudu.
+- **Azure Landing Zones** (обзорно): платформа и workload, management groups, subscription vending.
+- **Azure Policy**: definitions, initiatives, assignments, эффекты `Deny` / `Audit` / `Modify` / `DeployIfNotExists`, compliance.
+- **ARM / Bicep**: scopes, модули, параметры `.bicepparam`, линтер, what-if, режимы деплоя; **deployment stacks**: managed resources, `actionOnUnmanage`, **deny settings**; Azure Verified Modules (сравнение).
+- **CAF**: именование, теги.
+- **App Service**: планы и тиры (Free, Basic, Standard, Premium), Linux vs Windows, app settings, connection strings, **Key Vault references**, диагностические логи, Kudu, zip deploy.
 - **Managed Identity**: system-assigned vs user-assigned, `DefaultAzureCredential` и цепочка источников учётных данных.
-- **Key Vault**: секреты, ключи, сертификаты; RBAC vs access policies; soft delete и purge protection (в dev purge protection **не включаем**: это необратимо и ломает `azd down --purge`).
+- **Key Vault**: секреты, ключи, сертификаты; RBAC vs access policies; soft delete и purge protection (в dev purge protection **не включаем**: это необратимо и мешает удалять окружение).
 - **App Configuration**: ключи, labels, ссылки на Key Vault.
-- **Application Insights** через OpenTelemetry.
-- **Bicep / ARM / `azd`**.
-
-**Готово, когда:** push в `main` → через несколько минут страница обновилась в Azure; в коде и в GitHub нет ни одного секрета; в Application Insights видны запросы.
+- **Application Insights** через OpenTelemetry; diagnostic settings.
+- **Workload identity federation (OIDC)** для GitHub Actions; least privilege (Contributor + RBAC Administrator с условием); GitHub environments и защита веток.
 
 **Вопросы с собеседований:**
 - Как приложение в Azure получает секреты без хранения паролей?
 - System-assigned или user-assigned managed identity — когда какую?
 - Что такое Key Vault reference и когда приложение подхватывает новую версию секрета?
 - Как настроить CI/CD в Azure без хранения секретов в GitHub?
+- Как в компании разделены платформенная команда и продуктовые команды в Azure? Что такое landing zone?
+- Как запретить создавать ресурсы без тегов или в «чужом» регионе?
+- Что такое deployment stack и чем он отличается от обычного ARM-деплоя? Как защитить prod от ручных изменений?
+- Как дать pipeline право выдавать роли, но не любые?
+- Как устроено продвижение изменений dev → prod и где в нём approval?
 
 ---
 
@@ -460,7 +486,7 @@ flowchart LR
 - **ADR** (Architecture Decision Records) по ключевым решениям: брокеры, outbox, сага, хостинг, партиционирование.
 - **Шпаргалка «вопрос → мой ответ → где в коде»** по всем урокам.
 - Mock-интервью с Claude по всем темам.
-- Решение: какие ресурсы оставить работать (для демо), какие удалить. `azd down` для всего остального.
+- Решение: какие ресурсы оставить работать (для демо), какие удалить: `scripts/infra-destroy.sh` для окружений, затем платформенный стек (`az stack sub delete`).
 
 **Готово, когда:** проект можно показать за 10 минут на собеседовании, и на любой вопрос из уроков есть ответ «я это делал, вот так и вот почему».
 
@@ -477,7 +503,7 @@ flowchart LR
 - **Импорт** существующих ресурсов через `import`-блоки (Terraform 1.5+), начиная с простых (resource group, Log Analytics, Key Vault) и заканчивая сложными (Function app Flex Consumption, Service Bus с подписками и фильтрами, RBAC-назначения). `terraform plan -generate-config-out` как черновик, затем ручная чистка.
 - Цель импорта — **пустой план**: `terraform plan` показывает «No changes». Каждое расхождение разбираем: это drift, значение по умолчанию или ошибка в коде.
 - Сравнение `terraform plan` и Bicep `what-if` на одном и том же изменении.
-- Переключение `azure.yaml` на `infra.provider: terraform` (поддержка в azd — beta, проверить статус) или отдельный workflow `terraform plan` в PR → `apply` после merge.
+- Отдельный workflow: `terraform plan` в PR → `apply` после merge, вместо stack what-if / deploy.
 - Bicep-модули остаются в истории git; в `main` остаётся один IaC.
 
 **Темы:** Terraform state и remote backend, блокировка через blob lease, провайдеры `azurerm` и `azapi` (и что поменялось в `azurerm` 5.0: например, resource providers больше не регистрируются автоматически — проверить), `import`, drift, `lifecycle` (`prevent_destroy`, `ignore_changes`), `moved`-блоки, аутентификация провайдера (Azure CLI локально, OIDC в CI).
@@ -495,7 +521,7 @@ flowchart LR
 
 ## Эксперимент (после урока 13, отдельная ветка). Деплой через Aspire в Container Apps
 
-**Идея.** Развернуть ту же систему вторым способом: `azd` указывает на `AppHost`, генерирует Bicep по модели Aspire (`azd infra synth`) и выкатывает сервисы в Container Apps. Делаем в ветке `experiment/aspire-aca`, в `main` не сливаем.
+**Идея.** Развернуть ту же систему вторым способом: `azd` (только в этом эксперименте) указывает на `AppHost`, генерирует Bicep по модели Aspire (`azd infra synth`) и выкатывает сервисы в Container Apps. Делаем в ветке `experiment/aspire-aca`, в `main` не сливаем.
 
 **Зачем.** Сравнить на своём коде два подхода: явная инфраструктура на Bicep с разным хостингом под каждый сервис против «инфраструктуры из модели приложения». Что генерирует Aspire, что теряется (Flex Consumption, слоты App Service, ACI), сколько это стоит.
 
