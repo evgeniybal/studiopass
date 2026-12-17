@@ -6,7 +6,7 @@
 
 Открой Claude Code в репозитории и напиши:
 
-> Прочитай Continuation.md и продолжим урок 1 с шага A7.
+> Прочитай Continuation.md и продолжим урок 1 с шага A8.
 
 ## Где мы сейчас
 
@@ -18,7 +18,8 @@
   - ✅ **A4** — Azure Policy (`infra/platform/policy.bicep`, тот же стек): 5 тегов на группах (Deny), allowed locations для ресурсов и групп — только `germanywestcentral` (Deny), Key Vault RBAC и Storage shared key (Audit). Проверено: `az group create` без тегов и в `westus3` падает.
   - ✅ **A5** — workload-стек `studiopass-workload` в `rg-studiopass-dev-gwc-01`: `infra/modules/monitoring.bicep` (`log-` + `appi-studiopass-dev-gwc-01`), `infra/workload/env/{dev,prod}.bicepparam`, `scripts/infra-{whatif,deploy,destroy}.sh`. Цикл deploy → destroy → deploy проверен (workspace восстанавливается из soft-delete).
   - ✅ **A6** — удостоверения CI в `rg-studiopass-platform-gwc-01`: `id-studiopass-github-{plan,dev,prod}` с federated credentials (immutable subject `repo:evgeniybal@13434915/studiopass@1491695776:...`), custom role «StudioPass What-If Reader» для plan, Contributor + RBAC Administrator с ABAC-условием (список ролей по окружению, prod — только ServicePrincipal, запрет на себя) для dev/prod, prod — ещё Deployment Stack Owner. Client ID — в выходах стека: `az stack sub show -n studiopass-platform --query outputs`.
-  - ⏭️ **A7 — следующий**: GitHub — environments `dev` и `prod` (prod: required reviewer, deployment branches = `main`), переменные `AZURE_CLIENT_ID` / `AZURE_TENANT_ID` / `AZURE_SUBSCRIPTION_ID`, ruleset на `main`.
+  - ✅ **A7** — GitHub настроен скриптом `scripts/github-setup.sh` (идемпотентный, ID берёт из Azure): environments `dev` и `prod` (только из `main`; prod — required reviewer), переменные `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_ID_PLAN` + `AZURE_CLIENT_ID` в каждом environment, ruleset `main` (только PR, squash, без force push и bypass). Первый PR — этот шаг.
+  - ⏭️ **A8 — следующий**: `.github/workflows/ci.yml` — на PR: build, test, `bicep lint`, what-if dev комментарием в PR (plan-identity). После первого прогона — добавить проверку в ruleset как обязательную.
 
 ## Принятые решения
 
@@ -40,7 +41,7 @@
 ## Что держать в голове
 
 - **MFA**: изменения через ARM требуют входа с MFA. При `AADSTS50076` — повторить `az login` с параметрами из сообщения; после входа при «No subscription found» — `az account set --subscription "Azure subscription 1"`.
-- **После шага A7** (ruleset на `main`) прямой push в `main` запрещён: только ветка → pull request → зелёный CI → merge.
+- **Прямой push в `main` запрещён** (ruleset с шага A7, без исключений): ветка → `gh pr create` → merge (squash). Ветки: `lesson-NN/<что>`.
 - **Allowed locations**: во всей подписке можно создавать только в `germanywestcentral`. Новый регион — строка в `allowedLocations` (`infra/platform/main.bicep`) и `scripts/platform-deploy.sh deploy`.
 - **Contributor не умеет deny settings** → удостоверению CI для prod нужна ещё роль Azure Deployment Stack Owner.
 - **Bicep CLI 0.50.24+** (`az bicep upgrade`): в 0.49 нет типов budgets `2026-06-01`, а линтер (`bicepconfig.json`) не пропускает версии API старше 730 дней.
