@@ -29,6 +29,7 @@ var builtInRoles = {
   contributor: 'b24988ac-6180-42a0-ab88-20f7382dd24c'
   rbacAdministrator: 'f58310d9-a9f6-439a-9e8d-f62e7b41a168'
   deploymentStackOwner: 'adb29209-aa1d-457b-a786-c913953d2891'
+  appConfigDataOwner: '5ae67dd6-50cb-40e7-96ff-dc2bfa4b606b'
 }
 
 // ABAC condition on "RBAC Administrator". A role assignment may be created only if
@@ -94,6 +95,20 @@ resource rbacAdministrator 'Microsoft.Authorization/roleAssignments@2022-04-01' 
     principalType: 'ServicePrincipal'
     condition: condition
     conditionVersion: '2.0'
+  }
+}
+
+// Configuration as code: with access keys disabled, ARM writes App Configuration key-values in
+// "Pass-through" mode, i.e. as the caller, so the pipeline needs a data-plane role. It cannot grant
+// it to itself (the condition above forbids self-assignment), so the platform grants it here.
+// On the resource group, not on the store: the store belongs to the workload stack and may be recreated.
+resource appConfigDataOwner 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(resourceGroup().id, deployIdentityId, builtInRoles.appConfigDataOwner)
+  properties: {
+    description: 'GitHub Actions deploys App Configuration key-values of StudioPass ${environmentName}'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', builtInRoles.appConfigDataOwner)
+    principalId: deployPrincipalId
+    principalType: 'ServicePrincipal'
   }
 }
 

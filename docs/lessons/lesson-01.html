@@ -833,8 +833,8 @@ AND
           <thead><tr><th>Удостоверение</th><th>Federated subject</th><th>Роли</th><th>Scope</th></tr></thead>
           <tbody>
             <tr><td><code>id-studiopass-github-plan</code></td><td><code>…:pull_request</code></td><td>custom <strong>StudioPass What-If Reader</strong> (<code>*/read</code> + validate + whatIf)</td><td>только dev: код из PR не должен видеть prod; what-if для prod делает сам prod-деплой после approval</td></tr>
-            <tr><td><code>id-studiopass-github-dev</code></td><td><code>…:environment:dev</code></td><td>Contributor; RBAC Administrator <strong>с условием</strong>: 3 роли приложений + 2 роли разработчика, типы ServicePrincipal и User, не себе</td><td>dev</td></tr>
-            <tr><td><code>id-studiopass-github-prod</code></td><td><code>…:environment:prod</code></td><td>Contributor; RBAC Administrator с условием: только 3 роли приложений, только ServicePrincipal, не себе; <strong>Azure Deployment Stack Owner</strong> (deny settings)</td><td>prod</td></tr>
+            <tr><td><code>id-studiopass-github-dev</code></td><td><code>…:environment:dev</code></td><td>Contributor; RBAC Administrator <strong>с условием</strong>: 3 роли приложений + 2 роли разработчика, типы ServicePrincipal и User, не себе; App Configuration Data Owner (с B2: запись ключей)</td><td>dev</td></tr>
+            <tr><td><code>id-studiopass-github-prod</code></td><td><code>…:environment:prod</code></td><td>Contributor; RBAC Administrator с условием: только 3 роли приложений, только ServicePrincipal, не себе; <strong>Azure Deployment Stack Owner</strong> (deny settings); App Configuration Data Owner (с B2)</td><td>prod</td></tr>
           </tbody>
         </table>
         <p>Роли приложений: Key Vault Secrets User (<code>4633458b-…</code>), App Configuration Data Reader (<code>516239f1-…</code>), Monitoring Metrics Publisher (<code>3913510d-…</code>). Роли разработчика, только dev: Key Vault Secrets Officer (<code>b86a8fe4-…</code>), App Configuration Data Owner (<code>5ae67dd6-…</code>). Каждый урок, где сервису нужна новая роль, начинается с изменения платформы — так в компании и выглядит «заявка платформенной команде».</p>
