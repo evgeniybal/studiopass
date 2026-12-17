@@ -18,7 +18,7 @@
   - ✅ **A4** — Azure Policy (`infra/platform/policy.bicep`, тот же стек): 5 тегов на группах (Deny), allowed locations для ресурсов и групп — только `germanywestcentral` (Deny), Key Vault RBAC и Storage shared key (Audit). Проверено: `az group create` без тегов и в `westus3` падает.
   - ✅ **A5** — workload-стек `studiopass-workload` в `rg-studiopass-dev-gwc-01`: `infra/modules/monitoring.bicep` (`log-` + `appi-studiopass-dev-gwc-01`), `infra/workload/env/{dev,prod}.bicepparam`, `scripts/infra-{whatif,deploy,destroy}.sh`. Цикл deploy → destroy → deploy проверен (workspace восстанавливается из soft-delete).
   - ✅ **A6** — удостоверения CI в `rg-studiopass-platform-gwc-01`: `id-studiopass-github-{plan,dev,prod}` с federated credentials (immutable subject `repo:evgeniybal@13434915/studiopass@1491695776:...`), custom role «StudioPass What-If Reader» для plan, Contributor + RBAC Administrator с ABAC-условием (список ролей по окружению, prod — только ServicePrincipal, запрет на себя) для dev/prod, prod — ещё Deployment Stack Owner. Client ID — в выходах стека: `az stack sub show -n studiopass-platform --query outputs`.
-  - ✅ **A7** — GitHub настроен скриптом `scripts/github-setup.sh` (идемпотентный, ID берёт из Azure): environments `dev` и `prod` (только из `main`; prod — required reviewer), переменные `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_ID_PLAN` + `AZURE_CLIENT_ID` в каждом environment, ruleset `main` (только PR, squash, без force push и bypass). Первый PR — этот шаг.
+  - ✅ **A7** — GitHub настроен скриптом `scripts/github-setup.sh` (идемпотентный, ID берёт из Azure): environments `dev` и `prod` (только из `main`; prod — required reviewer), секреты `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` (ради маскирования в публичных логах), переменные `AZURE_CLIENT_ID_PLAN` + `AZURE_CLIENT_ID` в каждом environment, ruleset `main` (только PR, squash, без force push и bypass). Первый PR — этот шаг.
   - ⏭️ **A8 — следующий**: `.github/workflows/ci.yml` — на PR: build, test, `bicep lint`, what-if dev комментарием в PR (plan-identity). После первого прогона — добавить проверку в ruleset как обязательную.
 
 ## Принятые решения
@@ -50,7 +50,8 @@
 
 ## Открытые вопросы (решим по ходу урока 1)
 
-- Хватит ли custom role «StudioPass What-If Reader» для what-if с модулями (проверим в A8 на реальном PR).
+- What-if для deployment stacks вышел в GA (az CLI 2.93 на runner'е о нём сообщает; локально 2.89 — `az upgrade`). Перейти на него в `infra-whatif.sh`: он показывает и удаления.
+
 - Лимит бесплатных App Configuration на подписку (1 или 3): если prod не создастся — Developer tier.
 - `az webapp deploy` при отключённой basic-аутентификации — проверить, что идёт по токену Entra ID.
 - Пометки «(проверить)» в уроке: интервал обновления Key Vault references, версии API в Bicep.

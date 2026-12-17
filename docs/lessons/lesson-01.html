@@ -900,29 +900,150 @@ gh variable set AZURE_CLIENT_ID --repo "$REPO" --env prod --body "$PROD_CLIENT_I
       <div class="step" id="step-a8">
         <h3>Шаг A8. ci.yml: проверки и what-if в pull request</h3>
         <p class="goal">Цель: каждый PR показывает, что он изменит в Azure.</p>
-        <pre><code class="language-yaml"># .github/workflows/ci.yml (fragment)
-on: pull_request
+        <p>Полный файл — <code>.github/workflows/ci.yml</code>. Три job'а; их имена — обязательные проверки ruleset'а <code>main</code>:</p>
+        <table>
+          <thead><tr><th>Job</th><th>Что делает</th><th>Доступ к Azure</th></tr></thead>
+          <tbody>
+            <tr><td><code>build</code></td><td><code>dotnet build -c Release</code> (warnings = errors), <code>dotnet test</code></td><td>нет</td></tr>
+            <tr><td><code>bicep</code></td><td>Bicep закреплённой версии, <code>bicep lint</code> обоих слоёв, сборка <code>env/*.bicepparam</code></td><td>нет</td></tr>
+            <tr><td><code>what-if (dev)</code></td><td>OIDC-вход plan-identity, <code>scripts/infra-whatif.sh dev</code>, один комментарий в PR, обновляемый при каждом push</td><td>What-If Reader на dev</td></tr>
+          </tbody>
+        </table>
+        <details class="qa"><summary>Весь ci.yml</summary>
+        <pre><code class="language-yaml"># Pull request checks: build and test, Bicep lint, and a what-if of the dev environment as a PR comment.
+# Job names are the required status checks of the "main" ruleset (scripts/github-setup.sh): keep them in sync.
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+
+# Least privilege by default; the what-if job asks for more.
 permissions:
-  id-token: write        # OIDC token for azure/login
   contents: read
-  pull-requests: write   # post the what-if comment
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # bash -eo pipefail: a failing command inside a pipe fails the step
+
+env:
+  BICEP_VERSION: v0.50.24 # the runner image ships an older one
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
 jobs:
-  ci:
-    runs-on: ubuntu-latest
+  build:
+    name: build
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with: { dotnet-version: '10.0.x' }
-      - run: dotnet build --warnaserror &amp;&amp; dotnet test
-      - run: az bicep lint --file infra/workload/main.bicep &amp;&amp; az bicep lint --file infra/platform/main.bicep
-      - uses: azure/login@v2
+      # Actions are pinned to a commit SHA: a tag can be moved to other code, a SHA cannot.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: dotnet build --configuration Release # warnings are errors (Directory.Build.props)
+      - name: Test
+        run: dotnet test --configuration Release --no-build
+
+  bicep:
+    name: bicep
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Bicep
+        run: az bicep install --version "$BICEP_VERSION"
+      - name: Lint
+        run: |
+          az bicep lint --file infra/platform/main.bicep
+          az bicep lint --file infra/workload/main.bicep
+      - name: Build workload parameter files
+        run: |
+          for f in infra/workload/env/*.bicepparam; do
+            az bicep build-params --file "$f" --stdout &gt; /dev/null
+            echo "$f: ok"
+          done
+
+  what-if:
+    name: what-if (dev)
+    needs: bicep
+    # Pull requests from forks get no OIDC token; the job is skipped for them.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # OIDC token for azure/login: subject "repo:...:pull_request"
+      pull-requests: write # the what-if comment
+    # Public repository: logs and PR comments are public. Tenant and subscription IDs are not
+    # credentials, but they are kept as secrets so that GitHub masks them in every log line.
+    # (::add-mask:: would be too late: the step header prints the value before the mask applies.)
+    env:
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Bicep
+        run: az bicep install --version "$BICEP_VERSION"
+
+      # No secret: GitHub signs a short-lived token, Entra ID checks it against the
+      # federated credential of id-studiopass-github-plan and returns an Azure token.
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID_PLAN }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - run: scripts/infra-whatif.sh dev &gt; whatif.md
-      - run: gh pr comment ${{ github.event.number }} --body-file whatif.md --edit-last || gh pr comment ${{ github.event.number }} --body-file whatif.md
-        env: { GH_TOKEN: ${{ github.token }} }</code></pre>
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # Logs mask the subscription ID, PR comments do not: replace it before it gets there.
+      - name: What-if
+        run: |
+          scripts/infra-whatif.sh dev 2&gt;&amp;1 \
+            | sed -e 's/\x1b\[[0-9;]*m//g' -e "s/${AZURE_SUBSCRIPTION_ID}/&lt;subscription&gt;/g" \
+            | tee whatif.txt
+
+      - name: Comment on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          summary=$(grep -m1 '^Resource changes' whatif.txt || echo 'No resource changes.')
+          {
+            echo "### What-if: dev"
+            echo
+            echo "**${summary}** (commit ${HEAD_SHA::7})"
+            echo
+            echo "&lt;details&gt;&lt;summary&gt;Details&lt;/summary&gt;"
+            echo
+            echo '```text'
+            head -c 60000 whatif.txt
+            echo '```'
+            echo
+            echo "&lt;/details&gt;"
+            echo
+            echo "_What-if compares the template with Azure. It does not show what the deployment stack deletes: resources removed from the template._"
+          } &gt; comment.md
+          # One comment per PR, updated on every push.
+          gh pr comment "$PR" --body-file comment.md --edit-last --create-if-none
+</code></pre>
+        </details>
+        <div class="callout why"><strong>Почему так</strong>
+          <ul>
+            <li><strong><code>permissions</code> по минимуму</strong>: на уровне workflow — только <code>contents: read</code>; <code>id-token: write</code> и <code>pull-requests: write</code> — только у job'а what-if.</li>
+            <li><strong>Action'ы закреплены по SHA</strong> (<code>actions/checkout@3d3c42e…  # v7.0.1</code>): тег можно перевесить на другой код, коммит — нет. Это защита от атак на цепочку поставок.</li>
+            <li><strong>PR из форков</strong> не получают OIDC-токен — job what-if для них пропускается (<code>if: …head.repo.full_name == github.repository</code>), а не падает.</li>
+            <li><strong>Публичные логи.</strong> Tenant и подписка — <em>secrets</em>, не variables: GitHub маскирует секреты во всех логах. <code>::add-mask::</code> не годится — заголовок шага печатает значение раньше, чем маска начинает действовать. В комментарий PR ID подписки не попадает: его заменяет <code>sed</code>.</li>
+            <li><strong><code>shell: bash</code></strong> по умолчанию включает <code>-eo pipefail</code>: упавший what-if внутри <code>| sed | tee</code> роняет шаг, а не теряется.</li>
+            <li><strong>What-if по умолчанию проверяет права на запись</strong>, как настоящий деплой: первый прогон упал с <code>does not have permission to perform action 'Microsoft.Resources/deployments/write'</code> (и <code>workspaces/write</code>, <code>components/write</code>). Решение — <code>az deployment group what-if --validation-level ProviderNoRbac</code>: полная проверка, но на каждый ресурс проверяется только чтение. Тогда plan-identity хватает custom role <code>*/read</code> + <code>whatIf/action</code>.</li>
+            <li><strong>Шум what-if у Application Insights</strong>: <code>+ properties.Flow_Type: "Bluefield"</code> и <code>+ properties.Request_Source: "rest"</code> на каждом прогоне. Провайдер дополняет шаблон этими значениями, но не возвращает их при чтении — реального изменения нет.</li>
+            <li><strong>Az CLI 2.93 на runner'е</strong> уже пишет «Move to Deployment Stacks What-If» — what-if для стеков вышел в GA. Когда он появится в локальном CLI, перейдём на него: он показывает и удаления стека.</li>
+            <li><strong>Bicep закреплён</strong> (<code>v0.50.24</code>): в образе runner'а 0.49.2, а платформенному шаблону нужны типы budgets <code>2026-06-01</code>.</li>
+          </ul>
+        </div>
+        <p>После первого зелёного прогона <code>scripts/github-setup.sh</code> добавляет <code>build</code>, <code>bicep</code> и <code>what-if (dev)</code> в ruleset как <strong>обязательные проверки</strong> (с <code>integration_id</code> GitHub Actions — проверку с тем же именем не подделать другим приложением).</p>
         <p class="check">Открой PR с маленьким изменением в Bicep (например, тег): в PR появился комментарий what-if, проверка <code>ci</code> зелёная.</p>
       </div>
 
