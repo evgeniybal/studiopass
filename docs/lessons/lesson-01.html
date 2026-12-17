@@ -855,20 +855,41 @@ AND
       <div class="step" id="step-a7">
         <h3>Шаг A7. GitHub: environments, переменные, защита main</h3>
         <p class="goal">Цель: prod нельзя задеплоить без подтверждения, а <code>main</code> — изменить без pull request.</p>
-        <pre><code class="language-bash">REPO=evgeniybal/studiopass
-gh api -X PUT repos/$REPO/environments/dev
-gh api -X PUT repos/$REPO/environments/prod --input - &lt;&lt;'EOF'
-{ "reviewers": [ { "type": "User", "id": 13434915 } ],
-  "deployment_branch_policy": { "protected_branches": true, "custom_branch_policies": false } }
-EOF
+        <p>Всё делает повторяемый скрипт <code>scripts/github-setup.sh</code>: client ID он берёт из выходов платформенного стека, tenant и подписку — из <code>az account</code>, поэтому в git нет ни одного ID. Слетели настройки — запусти ещё раз.</p>
+        <pre><code class="language-bash">scripts/github-setup.sh     # after scripts/platform-deploy.sh deploy; needs az login + gh auth login
 
-# identifiers, not secrets
-gh variable set AZURE_TENANT_ID       --body "$(az account show --query tenantId -o tsv)"
-gh variable set AZURE_SUBSCRIPTION_ID --body "$(az account show --query id -o tsv)"
-gh variable set AZURE_PLAN_CLIENT_ID  --body "&lt;client id of id-studiopass-github-plan&gt;"
-gh variable set AZURE_CLIENT_ID --env dev  --body "&lt;client id of id-studiopass-github-dev&gt;"
-gh variable set AZURE_CLIENT_ID --env prod --body "&lt;client id of id-studiopass-github-prod&gt;"</code></pre>
-        <p>Защита <code>main</code> — <strong>ruleset</strong> (Settings → Rules → Rulesets): require a pull request, require status checks (<code>ci</code>), block force pushes. Для одного разработчика число обязательных одобрений PR = 0 (свой PR не одобрить), а для prod-environment разрешаем самоподтверждение.</p>
+# what it does (fragment)
+gh repo edit "$REPO" --enable-squash-merge --enable-merge-commit=false --enable-rebase-merge=false --delete-branch-on-merge
+
+# environment: deployments only from main; prod also waits for a reviewer
+jq -n --argjson reviewers "$reviewers" '{
+    reviewers: $reviewers,                 # prod: [{type: "User", id: &lt;your GitHub user id&gt;}]
+    prevent_self_review: false,            # one person; in a team: true
+    deployment_branch_policy: { protected_branches: false, custom_branch_policies: true }
+  }' | gh api --method PUT "repos/$REPO/environments/$env" --input -
+gh api --method POST "repos/$REPO/environments/$env/deployment-branch-policies" -f name=main -f type=branch
+
+# identifiers, not secrets: an ID grants nothing without an OIDC token with the right subject
+gh variable set AZURE_TENANT_ID       --repo "$REPO" --body "$TENANT_ID"
+gh variable set AZURE_SUBSCRIPTION_ID --repo "$REPO" --body "$SUBSCRIPTION_ID"
+gh variable set AZURE_CLIENT_ID_PLAN  --repo "$REPO" --body "$PLAN_CLIENT_ID"     # PR jobs have no environment
+gh variable set AZURE_CLIENT_ID --repo "$REPO" --env dev  --body "$DEV_CLIENT_ID"
+gh variable set AZURE_CLIENT_ID --repo "$REPO" --env prod --body "$PROD_CLIENT_ID"
+
+# ruleset on the default branch: PR only, no force push, no deletion, squash only, no bypass
+{ "name": "main", "target": "branch", "enforcement": "active", "bypass_actors": [],
+  "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+  "rules": [ { "type": "deletion" }, { "type": "non_fast_forward" },
+             { "type": "pull_request", "parameters": { "required_approving_review_count": 0,
+                 "required_review_thread_resolution": true, "allowed_merge_methods": ["squash"], ... } } ] }</code></pre>
+        <div class="callout why"><strong>Почему так</strong>
+          <ul>
+            <li><strong>Два замка на prod.</strong> Azure (federated credential) пускает только токен с <code>environment:prod</code>; GitHub (environment) выдаёт такой токен только job'у из <code>main</code> после approval. Approval происходит в GitHub — Azure доверяет его результату.</li>
+            <li><strong>Variables, а не secrets</strong>: tenant, подписка и client ID — идентификаторы, не учётные данные. Но репозиторий публичный, поэтому в коде их нет.</li>
+            <li><strong>Обязательной проверки CI в ruleset пока нет</strong>: требование проверки, которая ни разу не запускалась, блокирует любой merge. Добавим в A8 после первого прогона <code>ci.yml</code>.</li>
+            <li><strong>0 обязательных одобрений</strong>: один человек не может одобрить свой PR. <code>bypass_actors: []</code> — правила действуют и на администратора.</li>
+          </ul>
+        </div>
         <div class="callout warn">
           <div class="callout-title">Внимание</div>
           <p>После включения ruleset прямой push в <code>main</code> запрещён — и тебе, и Claude. Дальше любая правка: ветка → pull request → зелёный CI → merge.</p>
@@ -896,7 +917,7 @@ jobs:
       - run: az bicep lint --file infra/workload/main.bicep &amp;&amp; az bicep lint --file infra/platform/main.bicep
       - uses: azure/login@v2
         with:
-          client-id: ${{ vars.AZURE_PLAN_CLIENT_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID_PLAN }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - run: scripts/infra-whatif.sh dev &gt; whatif.md
