@@ -26,3 +26,6 @@ az stack group create \
   --yes \
   --query "{state: provisioningState, duration: duration, managed: length(resources), deleted: length(deletedResources), deny: denySettings.mode}" \
   --output table
+
+# Configuration is data, not infrastructure: written after the stack, through the data plane.
+"$(dirname "$0")/appconfig-sync.sh" "$ENV"

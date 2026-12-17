@@ -15,6 +15,10 @@ param regionCode string = 'gwc'
 @description('Log Analytics daily ingestion cap in GB.')
 param logDailyQuotaGb int = 1
 
+@description('App Configuration tier. Free stores per subscription are limited; prod can switch to developer.')
+@allowed(['free', 'developer', 'standard'])
+param appConfigSku string = 'free'
+
 @description('Object ID of the developer who gets data roles. Set only in dev (ADR-0001).')
 param developerPrincipalId string = ''
 
@@ -36,6 +40,7 @@ module monitoring '../modules/monitoring.bicep' = {
 }
 
 var webIdentityName = 'id-studiopass-web-${suffix}'
+var keyVaultName = 'kv-sp-${environmentName}-${regionCode}-${unique}'
 
 module webIdentity '../modules/user-identity.bicep' = {
   name: 'web-identity'
@@ -48,16 +53,25 @@ module webIdentity '../modules/user-identity.bicep' = {
 
 module keyVault '../modules/keyvault.bicep' = {
   name: 'key-vault'
+  dependsOn: [webIdentity] // looks the identity up by name: no symbolic reference, so explicit
   params: {
-    name: 'kv-sp-${environmentName}-${regionCode}-${unique}'
+    name: keyVaultName
     location: location
     tags: tags
-    secretReaders: [
-      {
-        principalId: webIdentity.outputs.principalId
-        nameSeed: resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', webIdentityName)
-      }
-    ]
+    readerIdentityNames: [webIdentityName]
+    developerPrincipalId: developerPrincipalId
+  }
+}
+
+module appConfig '../modules/appconfig.bicep' = {
+  name: 'app-config'
+  dependsOn: [webIdentity]
+  params: {
+    name: 'appcs-sp-${environmentName}-${regionCode}-${unique}'
+    location: location
+    tags: tags
+    sku: appConfigSku
+    readerIdentityNames: [webIdentityName]
     developerPrincipalId: developerPrincipalId
   }
 }
@@ -67,3 +81,5 @@ output appInsightsId string = monitoring.outputs.appInsightsId
 output webIdentityClientId string = webIdentity.outputs.clientId
 output keyVaultName string = keyVault.outputs.name
 output keyVaultUri string = keyVault.outputs.uri
+output appConfigName string = appConfig.outputs.name
+output appConfigEndpoint string = appConfig.outputs.endpoint

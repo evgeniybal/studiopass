@@ -131,12 +131,6 @@ resource whatIfRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
           'Microsoft.Resources/deployments/validate/action'
           'Microsoft.Resources/deployments/whatIf/action'
         ]
-        // '*/read' covers the control plane only. App Configuration key-values are deployed in
-        // Pass-through mode, so what-if reads them as the caller: a data action. Settings and
-        // Key Vault reference URIs only; secret values stay unreadable (no Key Vault data action).
-        dataActions: [
-          'Microsoft.AppConfiguration/configurationStores/keyValues/read'
-        ]
       }
     ]
     assignableScopes: [subscription().id]

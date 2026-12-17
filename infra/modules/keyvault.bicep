@@ -12,8 +12,11 @@ param location string
 @description('Tags inherited from the resource group.')
 param tags object
 
-@description('Identities that read secrets: [{ principalId, nameSeed }]. nameSeed = identity resource ID, known before deployment.')
-param secretReaders array
+@description('Names of user-assigned identities in this resource group that get the reader role.')
+// Names, not principal IDs: a module parameter computed from another module's output is unknown to
+// what-if, which then skips the whole module (NestedDeploymentShortCircuited). The module looks the
+// identity up itself.
+param readerIdentityNames array
 
 @description('Object ID of the developer who manages secrets (dev only); empty = nobody.')
 param developerPrincipalId string = ''
@@ -39,14 +42,20 @@ resource vault 'Microsoft.KeyVault/vaults@2026-05-15' = {
   }
 }
 
+resource readerIdentities 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = [
+  for identityName in readerIdentityNames: {
+    name: identityName
+  }
+]
+
 resource readers 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
-  for reader in secretReaders: {
-    name: guid(vault.id, reader.nameSeed, roles.secretsUser)
+  for (identityName, i) in readerIdentityNames: {
+    name: guid(vault.id, readerIdentities[i].id, roles.secretsUser)
     scope: vault // the vault only, not the whole resource group
     properties: {
       description: 'Reads secrets of ${name}'
       roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.secretsUser)
-      principalId: reader.principalId
+      principalId: readerIdentities[i].properties.principalId
       principalType: 'ServicePrincipal'
     }
   }
