@@ -72,6 +72,7 @@ jobs:
     env:
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }} # appears in what-if as a vault property
+      AZURE_CLIENT_ID_PLAN: ${{ vars.AZURE_CLIENT_ID_PLAN }} # appears in authorization errors
       DEVELOPER_PRINCIPAL_ID: ${{ secrets.DEVELOPER_PRINCIPAL_ID }} # dev.bicepparam; same value as locally
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -93,8 +94,9 @@ jobs:
         continue-on-error: true # the comment below reports a failure too; the last step fails the job
         run: |
           redact=(-e 's/\x1b\[[0-9;]*m//g')
-          for pair in "subscription=$AZURE_SUBSCRIPTION_ID" "tenant=$AZURE_TENANT_ID" "developer=$DEVELOPER_PRINCIPAL_ID"; do
-            [ -n "${pair#*=}" ] && redact+=(-e "s/${pair#*=}/<${pair%%=*}>/g")
+          for pair in "subscription=$AZURE_SUBSCRIPTION_ID" "tenant=$AZURE_TENANT_ID" \
+                      "developer=$DEVELOPER_PRINCIPAL_ID" "plan-client=$AZURE_CLIENT_ID_PLAN"; do
+            [ -n "${pair#*=}" ] && redact+=(-e "s/${pair#*=}/<${pair%%=*}>/gI")
           done
           scripts/infra-whatif.sh dev 2>&1 | sed "${redact[@]}" | tee whatif.txt
 
@@ -114,7 +116,10 @@ jobs:
               summary="${summary} ⚠ Some modules were not evaluated: see diagnostics at the end"
             fi
           else
-            summary="What-if FAILED: see the output"
+            # Error output names the caller ("The client '...' with object id '...'"). Log masking does
+            # not apply to files, so the raw output stays out of the public comment: link the masked log.
+            summary="What-if FAILED: see the job log"
+            echo "What-if failed. Details: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" > whatif.txt
           fi
           {
             echo "### What-if: dev"
