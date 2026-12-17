@@ -55,22 +55,19 @@ module webIdentity '../modules/user-identity.bicep' = {
 
 module keyVault '../modules/keyvault.bicep' = {
   name: 'key-vault'
+  dependsOn: [webIdentity] // looks the identity up by name: no symbolic reference, so explicit
   params: {
     name: keyVaultName
     location: location
     tags: tags
-    secretReaders: [
-      {
-        principalId: webIdentity.outputs.principalId
-        nameSeed: resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', webIdentityName)
-      }
-    ]
+    readerIdentityNames: [webIdentityName]
     developerPrincipalId: developerPrincipalId
   }
 }
 
 module appConfig '../modules/appconfig.bicep' = {
   name: 'app-config'
+  dependsOn: [webIdentity]
   params: {
     name: 'appcs-sp-${environmentName}-${regionCode}-${unique}'
     location: location
@@ -85,12 +82,7 @@ module appConfig '../modules/appconfig.bicep' = {
         contentType: 'application/vnd.microsoft.appconfig.keyvaultref+json;charset=utf-8'
       }
     ]
-    configReaders: [
-      {
-        principalId: webIdentity.outputs.principalId
-        nameSeed: resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', webIdentityName)
-      }
-    ]
+    readerIdentityNames: [webIdentityName]
     developerPrincipalId: developerPrincipalId
   }
 }

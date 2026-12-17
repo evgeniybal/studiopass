@@ -19,8 +19,11 @@ param sku string = 'free'
 @description('Key-values: [{ key, value, contentType? }].')
 param keyValues array
 
-@description('Identities that read configuration: [{ principalId, nameSeed }]. nameSeed = identity resource ID.')
-param configReaders array
+@description('Names of user-assigned identities in this resource group that get the reader role.')
+// Names, not principal IDs: a module parameter computed from another module's output is unknown to
+// what-if, which then skips the whole module (NestedDeploymentShortCircuited). The module looks the
+// identity up itself.
+param readerIdentityNames array
 
 @description('Object ID of the developer who edits configuration (dev only); empty = nobody.')
 param developerPrincipalId string = ''
@@ -59,14 +62,20 @@ resource values 'Microsoft.AppConfiguration/configurationStores/keyValues@2024-0
   }
 ]
 
+resource readerIdentities 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = [
+  for identityName in readerIdentityNames: {
+    name: identityName
+  }
+]
+
 resource readers 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
-  for reader in configReaders: {
-    name: guid(store.id, reader.nameSeed, roles.dataReader)
+  for (identityName, i) in readerIdentityNames: {
+    name: guid(store.id, readerIdentities[i].id, roles.dataReader)
     scope: store
     properties: {
       description: 'Reads configuration of ${name}'
       roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.dataReader)
-      principalId: reader.principalId
+      principalId: readerIdentities[i].properties.principalId
       principalType: 'ServicePrincipal'
     }
   }
