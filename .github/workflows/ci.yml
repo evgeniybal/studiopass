@@ -89,6 +89,8 @@ jobs:
 
       # Logs mask secrets, PR comments do not: replace every secret ID before it gets there.
       - name: What-if
+        id: whatif
+        continue-on-error: true # the comment below reports a failure too; the last step fails the job
         run: |
           redact=(-e 's/\x1b\[[0-9;]*m//g')
           for pair in "subscription=$AZURE_SUBSCRIPTION_ID" "tenant=$AZURE_TENANT_ID" "developer=$DEVELOPER_PRINCIPAL_ID"; do
@@ -96,13 +98,24 @@ jobs:
           done
           scripts/infra-whatif.sh dev 2>&1 | sed "${redact[@]}" | tee whatif.txt
 
+      # Always update the comment: a stale "no changes" from an older commit is worse than none.
       - name: Comment on the pull request
+        if: always()
         env:
+          OUTCOME: ${{ steps.whatif.outcome }}
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          summary=$(grep -m1 '^Resource changes' whatif.txt || echo 'No resource changes.')
+          touch whatif.txt
+          if [ "$OUTCOME" = success ]; then
+            summary=$(grep -m1 '^Resource changes' whatif.txt || echo 'No resource changes.')
+            if grep -q '^What-if diagnostics' whatif.txt; then
+              summary="${summary} ⚠ Some modules were not evaluated: see diagnostics at the end"
+            fi
+          else
+            summary="What-if FAILED: see the output"
+          fi
           {
             echo "### What-if: dev"
             echo
@@ -120,3 +133,7 @@ jobs:
           } > comment.md
           # One comment per PR, updated on every push.
           gh pr comment "$PR" --body-file comment.md --edit-last --create-if-none
+
+      - name: Fail if what-if failed
+        if: steps.whatif.outcome == 'failure'
+        run: exit 1
