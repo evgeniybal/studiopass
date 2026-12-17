@@ -17,6 +17,11 @@ param environments array = ['dev', 'prod']
 @description('GitHub repository in owner/name form.')
 param githubRepo string = 'evgeniybal/studiopass'
 
+// GitHub puts immutable IDs into the OIDC "sub" claim of repositories created after mid-2026:
+// gh api repos/<owner>/<repo>/actions/oidc/customization/sub  ->  sub_claim_prefix
+@description('Prefix of the "sub" claim in this repository\'s GitHub OIDC tokens.')
+param githubSubjectPrefix string = 'repo:evgeniybal@13434915/studiopass@1491695776'
+
 @description('Monthly budget in the billing currency (EUR).')
 param budgetAmount int = 30
 
@@ -93,6 +98,85 @@ module policy 'policy.bicep' = {
     requiredTags: ['workload', 'environment', 'owner', 'costCenter', 'managedBy']
   }
 }
+
+// ---- CI identities (GitHub Actions, OIDC) ----
+
+// Roles the deploy identities may hand out. A new data role for an app = a PR here, reviewed like any code.
+var appRoleIds = [
+  '4633458b-17de-408a-b874-0445c86b69e6' // Key Vault Secrets User
+  '516239f1-63e1-4d78-a4de-a74fb236a071' // App Configuration Data Reader
+  '3913510d-42f4-4e42-8a64-420c390055eb' // Monitoring Metrics Publisher
+]
+// dev only: the developer works against real dev resources (ADR-0001), prod has no human data access.
+var developerRoleIds = [
+  'b86a8fe4-44ce-4948-aee5-eccb2c155cd7' // Key Vault Secrets Officer
+  '5ae67dd6-50cb-40e7-96ff-dc2bfa4b606b' // App Configuration Data Owner
+]
+
+// Reader cannot run what-if: it is an action (deployments/whatIf/action), not a read.
+resource whatIfRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+  name: guid(subscription().id, 'studiopass-whatif-reader')
+  properties: {
+    roleName: 'StudioPass What-If Reader'
+    description: 'Read resources and preview deployments (validate, what-if). Used by CI on pull requests.'
+    type: 'CustomRole'
+    permissions: [
+      {
+        actions: [
+          '*/read'
+          'Microsoft.Resources/deployments/validate/action'
+          'Microsoft.Resources/deployments/whatIf/action'
+        ]
+      }
+    ]
+    assignableScopes: [subscription().id]
+  }
+}
+
+module planIdentity 'ci-identity.bicep' = {
+  name: 'ci-identity-plan'
+  scope: platformGroup
+  params: {
+    name: 'id-studiopass-github-plan'
+    location: location
+    tags: platformGroup.tags
+    subject: '${githubSubjectPrefix}:pull_request'
+  }
+}
+
+module deployIdentities 'ci-identity.bicep' = [
+  for env in environments: {
+    name: 'ci-identity-${env}'
+    scope: platformGroup
+    params: {
+      name: 'id-studiopass-github-${env}'
+      location: location
+      tags: platformGroup.tags
+      subject: '${githubSubjectPrefix}:environment:${env}' // only jobs with `environment: <env>` get in
+    }
+  }
+]
+
+module ciRoles 'ci-roles.bicep' = [
+  for (env, i) in environments: {
+    name: 'ci-roles-${env}'
+    scope: envGroups[i]
+    params: {
+      environmentName: env
+      deployPrincipalId: deployIdentities[i].outputs.principalId
+      deployIdentityId: resourceId(subscription().subscriptionId, platformGroup.name, 'Microsoft.ManagedIdentity/userAssignedIdentities', 'id-studiopass-github-${env}')
+      planPrincipalId: planIdentity.outputs.principalId
+      planIdentityId: resourceId(subscription().subscriptionId, platformGroup.name, 'Microsoft.ManagedIdentity/userAssignedIdentities', 'id-studiopass-github-plan')
+      whatIfRoleDefinitionId: whatIfRole.id
+      assignableRoleIds: env == 'dev' ? concat(appRoleIds, developerRoleIds) : appRoleIds
+      assignablePrincipalTypes: env == 'dev' ? ['ServicePrincipal', 'User'] : ['ServicePrincipal']
+    }
+  }
+]
+
+// Client IDs are not secrets: they go to GitHub environment variables (AZURE_CLIENT_ID) in step A7.
+output planClientId string = planIdentity.outputs.clientId
+output deployClientIds array = [for (env, i) in environments: { environment: env, clientId: deployIdentities[i].outputs.clientId }]
 
 output environmentGroupNames array = [for (env, i) in environments: envGroups[i].name]
 output platformGroupName string = platformGroup.name

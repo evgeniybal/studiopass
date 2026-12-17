@@ -6,7 +6,7 @@
 
 Открой Claude Code в репозитории и напиши:
 
-> Прочитай Continuation.md и продолжим урок 1 с шага A6.
+> Прочитай Continuation.md и продолжим урок 1 с шага A7.
 
 ## Где мы сейчас
 
@@ -17,7 +17,8 @@
   - ✅ **A3** — платформенный стек `studiopass-platform` (`scripts/platform-deploy.sh whatif|deploy`, нужен `BUDGET_CONTACT_EMAIL`): группы `rg-studiopass-{dev,prod,platform}-gwc-01`, бюджет взят под управление; старая `rg-studiopass-dev` удалена.
   - ✅ **A4** — Azure Policy (`infra/platform/policy.bicep`, тот же стек): 5 тегов на группах (Deny), allowed locations для ресурсов и групп — только `germanywestcentral` (Deny), Key Vault RBAC и Storage shared key (Audit). Проверено: `az group create` без тегов и в `westus3` падает.
   - ✅ **A5** — workload-стек `studiopass-workload` в `rg-studiopass-dev-gwc-01`: `infra/modules/monitoring.bicep` (`log-` + `appi-studiopass-dev-gwc-01`), `infra/workload/env/{dev,prod}.bicepparam`, `scripts/infra-{whatif,deploy,destroy}.sh`. Цикл deploy → destroy → deploy проверен (workspace восстанавливается из soft-delete).
-  - ⏭️ **A6 — следующий**: удостоверения CI в `rg-studiopass-platform-gwc-01` — `infra/platform/ci-identity.bicep` (3 user-assigned MI: plan/dev/prod, federated credentials на GitHub), роли на группы окружений (Contributor + RBAC Administrator с условием; prod — ещё Deployment Stack Owner).
+  - ✅ **A6** — удостоверения CI в `rg-studiopass-platform-gwc-01`: `id-studiopass-github-{plan,dev,prod}` с federated credentials (immutable subject `repo:evgeniybal@13434915/studiopass@1491695776:...`), custom role «StudioPass What-If Reader» для plan, Contributor + RBAC Administrator с ABAC-условием (список ролей по окружению, prod — только ServicePrincipal, запрет на себя) для dev/prod, prod — ещё Deployment Stack Owner. Client ID — в выходах стека: `az stack sub show -n studiopass-platform --query outputs`.
+  - ⏭️ **A7 — следующий**: GitHub — environments `dev` и `prod` (prod: required reviewer, deployment branches = `main`), переменные `AZURE_CLIENT_ID` / `AZURE_TENANT_ID` / `AZURE_SUBSCRIPTION_ID`, ruleset на `main`.
 
 ## Принятые решения
 
@@ -48,7 +49,7 @@
 
 ## Открытые вопросы (решим по ходу урока 1)
 
-- Минимальные права plan-identity для what-if (в az CLI 2.89 у стеков what-if нет — используем `az deployment group what-if`).
+- Хватит ли custom role «StudioPass What-If Reader» для what-if с модулями (проверим в A8 на реальном PR).
 - Лимит бесплатных App Configuration на подписку (1 или 3): если prod не создастся — Developer tier.
 - `az webapp deploy` при отключённой basic-аутентификации — проверить, что идёт по токену Entra ID.
 - Пометки «(проверить)» в уроке: интервал обновления Key Vault references, версии API в Bicep.

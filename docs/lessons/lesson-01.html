@@ -781,34 +781,73 @@ scripts/infra-destroy.sh dev    # az stack group delete ... --action-on-unmanage
       <div class="step" id="step-a6">
         <h3>Шаг A6. Платформа: удостоверения CI, federated credentials, роли</h3>
         <p class="goal">Цель: у GitHub есть три удостоверения без паролей, каждое — с минимальными правами на своё окружение.</p>
-        <p>Сначала портал: <strong>Managed Identities → Create</strong> (можно не создавать), затем у любой identity — <em>Settings → Federated credentials → Add</em>: посмотри, какие поля предлагает сценарий «GitHub Actions deploying Azure resources».</p>
-        <pre><code class="language-ini">// infra/platform/ci-identity.bicep (fragment, scope: rg-studiopass-platform-gwc-01)
-resource ci 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
-  name: 'id-studiopass-github-${env}'
-  location: location
-  tags: tags
-}
+        <p>Сначала портал: <strong>Managed Identities → Create</strong> (регион — <em>Germany West Central</em>: портал предлагает West Europe, а он закрыт для новых подписок), затем <em>Settings → Federated credentials → Add</em>, сценарий «GitHub Actions deploying Azure resources»: пощёлкай Entity type и смотри, как меняется Subject identifier. На Overview — <strong>Client ID</strong> (под ним identity входит: <code>azure/login</code>) и <strong>Principal ID</strong> (ему выдают роли). Тестовую identity удали.</p>
+        <p>Код: <code>infra/platform/ci-identity.bicep</code> (identity + federated credential), <code>infra/platform/ci-roles.bicep</code> (роли на группу окружения), подключение и custom role — в <code>infra/platform/main.bicep</code>.</p>
+        <pre><code class="language-ini">// infra/platform/main.bicep (fragment)
+// gh api repos/&lt;owner&gt;/&lt;repo&gt;/actions/oidc/customization/sub  ->  sub_claim_prefix
+param githubSubjectPrefix string = 'repo:evgeniybal@13434915/studiopass@1491695776'
 
-resource fic 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2023-01-31' = {
-  parent: ci
-  name: 'github-${env}'
+module deployIdentities 'ci-identity.bicep' = [
+  for env in environments: {
+    name: 'ci-identity-${env}'
+    scope: platformGroup
+    params: {
+      name: 'id-studiopass-github-${env}'
+      location: location
+      tags: platformGroup.tags
+      subject: '${githubSubjectPrefix}:environment:${env}'   // plan: '${githubSubjectPrefix}:pull_request'
+    }
+  }
+]
+
+// Reader cannot run what-if: it is an action (deployments/whatIf/action), not a read.
+resource whatIfRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+  name: guid(subscription().id, 'studiopass-whatif-reader')
   properties: {
-    issuer: 'https://token.actions.githubusercontent.com'
-    subject: env == 'plan'
-      ? 'repo:${githubRepo}:pull_request'          // PR workflows: what-if only
-      : 'repo:${githubRepo}:environment:${env}'    // jobs with `environment: dev|prod`
-    audiences: ['api://AzureADTokenExchange']
+    roleName: 'StudioPass What-If Reader'
+    type: 'CustomRole'
+    permissions: [ { actions: [ '*/read', 'Microsoft.Resources/deployments/validate/action', 'Microsoft.Resources/deployments/whatIf/action' ] } ]
+    assignableScopes: [ subscription().id ]
   }
 }</code></pre>
+        <pre><code class="language-ini">// infra/platform/ci-roles.bicep (fragment): condition on "RBAC Administrator"
+(
+  ( !(ActionMatches{'Microsoft.Authorization/roleAssignments/write'}) )
+  OR
+  (
+    @Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {ROLE_IDS}
+    AND @Request[Microsoft.Authorization/roleAssignments:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {PRINCIPAL_TYPES}
+    AND @Request[Microsoft.Authorization/roleAssignments:PrincipalId] ForAnyOfAllValues:GuidNotEquals {SELF_ID}
+  )
+)
+AND
+(
+  ( !(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'}) )
+  OR
+  (
+    @Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {ROLE_IDS}
+    AND @Resource[Microsoft.Authorization/roleAssignments:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {PRINCIPAL_TYPES}
+  )
+)</code></pre>
         <table>
-          <thead><tr><th>Удостоверение</th><th>Роли</th><th>Scope</th></tr></thead>
+          <thead><tr><th>Удостоверение</th><th>Federated subject</th><th>Роли</th><th>Scope</th></tr></thead>
           <tbody>
-            <tr><td><code>id-studiopass-github-plan</code></td><td>Reader + права на what-if стека (минимальный набор — проверить: Azure Deployment Stack Contributor не даёт создавать ресурсы без прав на них)</td><td>dev</td></tr>
-            <tr><td><code>id-studiopass-github-dev</code></td><td>Contributor; Role Based Access Control Administrator <strong>с условием</strong> (список ролей workload)</td><td>dev</td></tr>
-            <tr><td><code>id-studiopass-github-prod</code></td><td>То же + <strong>Azure Deployment Stack Owner</strong> (deny settings)</td><td>prod</td></tr>
+            <tr><td><code>id-studiopass-github-plan</code></td><td><code>…:pull_request</code></td><td>custom <strong>StudioPass What-If Reader</strong> (<code>*/read</code> + validate + whatIf)</td><td>dev, prod</td></tr>
+            <tr><td><code>id-studiopass-github-dev</code></td><td><code>…:environment:dev</code></td><td>Contributor; RBAC Administrator <strong>с условием</strong>: 3 роли приложений + 2 роли разработчика, типы ServicePrincipal и User, не себе</td><td>dev</td></tr>
+            <tr><td><code>id-studiopass-github-prod</code></td><td><code>…:environment:prod</code></td><td>Contributor; RBAC Administrator с условием: только 3 роли приложений, только ServicePrincipal, не себе; <strong>Azure Deployment Stack Owner</strong> (deny settings)</td><td>prod</td></tr>
           </tbody>
         </table>
-        <p>Список разрешённых ролей в условии на старте: Key Vault Secrets User (<code>4633458b-…</code>), Key Vault Secrets Officer (<code>b86a8fe4-…</code>, только для разработчика в dev), App Configuration Data Reader (<code>516239f1-…</code>), App Configuration Data Owner (<code>5ae67dd6-…</code>). Каждый урок, где сервису нужна новая роль, начинается с изменения платформы — так в компании и выглядит «заявка платформенной команде».</p>
+        <p>Роли приложений: Key Vault Secrets User (<code>4633458b-…</code>), App Configuration Data Reader (<code>516239f1-…</code>), Monitoring Metrics Publisher (<code>3913510d-…</code>). Роли разработчика, только dev: Key Vault Secrets Officer (<code>b86a8fe4-…</code>), App Configuration Data Owner (<code>5ae67dd6-…</code>). Каждый урок, где сервису нужна новая роль, начинается с изменения платформы — так в компании и выглядит «заявка платформенной команде».</p>
+        <div class="callout warn"><strong>Что выяснилось на практике</strong>
+          <ul>
+            <li><strong>Immutable subject.</strong> Для репозиториев, созданных после середины 2026 года, GitHub пишет в <code>sub</code> не <code>repo:owner/repo</code>, а <code>repo:owner@ownerId/repo@repoId</code>. Federated credential со старым форматом не совпадёт — <code>azure/login</code> упадёт с <code>AADSTS700213</code>. Портал уже генерирует новый формат; в Bicep префикс — параметр, проверяется <code>gh api …/actions/oidc/customization/sub</code>.</li>
+            <li><strong>Reader не умеет what-if</strong> — отсюда custom role.</li>
+            <li><strong>What-if и <code>guid(…, principalId, …)</code>.</strong> Если имя назначения зависит от principal ID только что создаваемой identity, what-if помечает назначение <em>Unsupported</em> и молча пропускает. Имя строим из <em>resource ID</em> identity — он известен заранее.</li>
+            <li><strong><code>definitionVersion</code></strong> у назначений политик: Azure подставляет <code>1.*.*</code> сам, и what-if каждый раз показывает «удаление». Задаём явно — заодно новая мажорная версия встроенной политики придёт только через PR.</li>
+            <li><strong>principalType: 'ServicePrincipal'</strong> в назначении обязателен для только что созданной identity: без него ARM может не найти её в Entra ID (репликация) — <code>PrincipalNotFound</code>.</li>
+            <li>App Insights сам создаёт в группе action group «Application Insights Smart Detection». Он не в стеке, <code>infra-destroy.sh</code> его не удаляет; бесплатный.</li>
+          </ul>
+        </div>
         <p class="check">В портале у identity видны federated credentials с нужным subject; у групп dev и prod в <em>Access control (IAM)</em> — назначения, у RBAC Administrator в колонке <em>Condition</em> — «View/Edit».</p>
       </div>
 

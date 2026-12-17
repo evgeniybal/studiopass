@@ -19,12 +19,15 @@ var definitions = {
 
 var builtIn = 'Microsoft.Authorization/policyDefinitions'
 
+// definitionVersion pins the major version: a breaking change of a built-in arrives only through a PR.
+
 resource requireRgTag 'Microsoft.Authorization/policyAssignments@2026-07-01' = [
   for tag in requiredTags: {
     name: 'require-rg-tag-${tag}'
     properties: {
       displayName: 'StudioPass: require tag "${tag}" on resource groups'
       policyDefinitionId: tenantResourceId(builtIn, definitions.requireRgTag)
+      definitionVersion: '1.*.*'
       parameters: { tagName: { value: tag } }
       nonComplianceMessages: [
         { message: 'Resource groups must have the "${tag}" tag. See docs/adr/0001-infrastructure-delivery.md.' }
@@ -38,6 +41,7 @@ resource allowedLocationsAssignment 'Microsoft.Authorization/policyAssignments@2
   properties: {
     displayName: 'StudioPass: allowed locations for resources'
     policyDefinitionId: tenantResourceId(builtIn, definitions.allowedLocations)
+    definitionVersion: '1.*.*'
     parameters: {
       listOfAllowedLocations: { value: allowedLocations }
       effect: { value: 'Deny' }
@@ -53,6 +57,7 @@ resource allowedRgLocations 'Microsoft.Authorization/policyAssignments@2026-07-0
   properties: {
     displayName: 'StudioPass: allowed locations for resource groups'
     policyDefinitionId: tenantResourceId(builtIn, definitions.allowedRgLocations)
+    definitionVersion: '1.*.*'
     parameters: {
       listOfAllowedLocations: { value: allowedLocations }
       effect: { value: 'Deny' }
@@ -70,6 +75,7 @@ resource keyVaultRbac 'Microsoft.Authorization/policyAssignments@2026-07-01' = {
   properties: {
     displayName: 'StudioPass: Key Vault should use RBAC (audit)'
     policyDefinitionId: tenantResourceId(builtIn, definitions.keyVaultRbac)
+    definitionVersion: '1.*.*'
     parameters: { effect: { value: 'Audit' } }
   }
 }
@@ -79,6 +85,7 @@ resource storageNoSharedKey 'Microsoft.Authorization/policyAssignments@2026-07-0
   properties: {
     displayName: 'StudioPass: storage accounts should prevent shared key access (audit)'
     policyDefinitionId: tenantResourceId(builtIn, definitions.storageNoSharedKey)
+    definitionVersion: '2.*.*'
     parameters: { effect: { value: 'Audit' } }
   }
 }
