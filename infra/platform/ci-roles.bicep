@@ -108,7 +108,9 @@ resource stackOwner 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (e
   }
 }
 
-resource planWhatIf 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+// dev only: the plan identity runs code from unreviewed pull requests, which must not see prod.
+// A prod deployment previews its own changes inside the approved job, with the prod identity.
+resource planWhatIf 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (environmentName == 'dev') {
   name: guid(resourceGroup().id, planIdentityId, whatIfRoleDefinitionId)
   properties: {
     description: 'GitHub Actions previews StudioPass ${environmentName} changes on pull requests'

@@ -832,7 +832,7 @@ AND
         <table>
           <thead><tr><th>Удостоверение</th><th>Federated subject</th><th>Роли</th><th>Scope</th></tr></thead>
           <tbody>
-            <tr><td><code>id-studiopass-github-plan</code></td><td><code>…:pull_request</code></td><td>custom <strong>StudioPass What-If Reader</strong> (<code>*/read</code> + validate + whatIf)</td><td>dev, prod</td></tr>
+            <tr><td><code>id-studiopass-github-plan</code></td><td><code>…:pull_request</code></td><td>custom <strong>StudioPass What-If Reader</strong> (<code>*/read</code> + validate + whatIf)</td><td>только dev: код из PR не должен видеть prod; what-if для prod делает сам prod-деплой после approval</td></tr>
             <tr><td><code>id-studiopass-github-dev</code></td><td><code>…:environment:dev</code></td><td>Contributor; RBAC Administrator <strong>с условием</strong>: 3 роли приложений + 2 роли разработчика, типы ServicePrincipal и User, не себе</td><td>dev</td></tr>
             <tr><td><code>id-studiopass-github-prod</code></td><td><code>…:environment:prod</code></td><td>Contributor; RBAC Administrator с условием: только 3 роли приложений, только ServicePrincipal, не себе; <strong>Azure Deployment Stack Owner</strong> (deny settings)</td><td>prod</td></tr>
           </tbody>
@@ -845,6 +845,7 @@ AND
             <li><strong>What-if и <code>guid(…, principalId, …)</code>.</strong> Если имя назначения зависит от principal ID только что создаваемой identity, what-if помечает назначение <em>Unsupported</em> и молча пропускает. Имя строим из <em>resource ID</em> identity — он известен заранее.</li>
             <li><strong><code>definitionVersion</code></strong> у назначений политик: Azure подставляет <code>1.*.*</code> сам, и what-if каждый раз показывает «удаление». Задаём явно — заодно новая мажорная версия встроенной политики придёт только через PR.</li>
             <li><strong>principalType: 'ServicePrincipal'</strong> в назначении обязателен для только что созданной identity: без него ARM может не найти её в Entra ID (репликация) — <code>PrincipalNotFound</code>.</li>
+            <li><strong>detachAll и «удаление» из платформы.</strong> Убрали из шаблона назначение роли plan-identity на prod — стек его только <em>отсоединил</em>, в Azure оно осталось. Сирот после <code>detachAll</code> удаляют руками: <code>az role assignment delete --ids …</code>.</li>
             <li>App Insights сам создаёт в группе action group «Application Insights Smart Detection». Он не в стеке, <code>infra-destroy.sh</code> его не удаляет; бесплатный.</li>
           </ul>
         </div>
