@@ -50,6 +50,8 @@
 
 ## Открытые вопросы (решим по ходу урока 1)
 
+- What-if для deployment stacks вышел в GA (az CLI 2.93 на runner'е о нём сообщает; локально 2.89 — `az upgrade`). Перейти на него в `infra-whatif.sh`: он показывает и удаления.
+
 - Лимит бесплатных App Configuration на подписку (1 или 3): если prod не создастся — Developer tier.
 - `az webapp deploy` при отключённой basic-аутентификации — проверить, что идёт по токену Entra ID.
 - Пометки «(проверить)» в уроке: интервал обновления Key Vault references, версии API в Bicep.
