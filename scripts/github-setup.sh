@@ -56,6 +56,10 @@ gh variable delete AZURE_SUBSCRIPTION_ID --repo "$REPO" 2>/dev/null || true
 gh variable set AZURE_CLIENT_ID_PLAN --repo "$REPO" --body "$PLAN_CLIENT_ID" # PR jobs run without an environment
 gh variable set AZURE_CLIENT_ID --repo "$REPO" --env dev --body "$DEV_CLIENT_ID"
 gh variable set AZURE_CLIENT_ID --repo "$REPO" --env prod --body "$PROD_CLIENT_ID"
+# Excluded from the prod stack's deny settings (cd.yml). The CI identity cannot look it up itself:
+# it has no rights on the platform resource group.
+PROD_PRINCIPAL_ID=$(az identity show -g rg-studiopass-platform-gwc-01 -n id-studiopass-github-prod --query principalId -o tsv)
+gh variable set AZURE_PRINCIPAL_ID --repo "$REPO" --env prod --body "$PROD_PRINCIPAL_ID"
 
 # ---- ruleset on the default branch ----
 # Changes only through pull requests; no force pushes; the branch cannot be deleted.

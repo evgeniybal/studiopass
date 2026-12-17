@@ -1,0 +1,76 @@
+# Deployment of the workload stack.
+#   push to main (a merged PR) -> deploy dev
+#   Run workflow (workflow_dispatch) -> deploy or destroy dev or prod; prod waits for approval
+# The jobs call the same scripts as a developer does locally.
+name: cd
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [dev, prod]
+        default: prod
+      action:
+        description: deploy = create or update the stack; destroy = delete every resource of the environment
+        type: choice
+        options: [deploy, destroy]
+        default: deploy
+
+run-name: ${{ github.event_name == 'push' && 'deploy dev' || format('{0} {1}', inputs.action, inputs.environment) }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BICEP_VERSION: v0.50.24
+
+jobs:
+  workload:
+    name: ${{ github.event_name == 'push' && 'deploy' || inputs.action }} ${{ github.event_name == 'push' && 'dev' || inputs.environment }}
+    runs-on: ubuntu-24.04
+    # The environment does three things: picks AZURE_CLIENT_ID, puts "environment:<name>" into the
+    # OIDC subject (the only subject the identity trusts), and for prod waits for a reviewer.
+    environment: ${{ github.event_name == 'push' && 'dev' || inputs.environment }}
+    # Queue deployments to the same environment; never cancel one that is running.
+    concurrency:
+      group: deploy-${{ github.event_name == 'push' && 'dev' || inputs.environment }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TARGET: ${{ github.event_name == 'push' && 'dev' || inputs.environment }}
+      ACTION: ${{ github.event_name == 'push' && 'deploy' || inputs.action }}
+      # prod: the pipeline itself may still write to resources the deny settings protect.
+      DENY_EXCLUDED_PRINCIPALS: ${{ vars.AZURE_PRINCIPAL_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Bicep
+        run: az bicep install --version "$BICEP_VERSION"
+
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: What-if
+        if: env.ACTION == 'deploy'
+        run: scripts/infra-whatif.sh "$TARGET"
+
+      - name: Deploy
+        if: env.ACTION == 'deploy'
+        run: scripts/infra-deploy.sh "$TARGET"
+
+      - name: Destroy
+        if: env.ACTION == 'destroy'
+        run: scripts/infra-destroy.sh "$TARGET"

@@ -1050,33 +1050,103 @@ jobs:
       <div class="step" id="step-a9">
         <h3>Шаг A9. cd.yml: dev после merge, prod по подтверждению</h3>
         <p class="goal">Цель: после merge dev обновляется сам; prod поднимается только по ручному запуску с approval.</p>
-        <pre><code class="language-yaml"># .github/workflows/cd.yml (fragment)
+        <p>Полный файл — <code>.github/workflows/cd.yml</code>: один job, окружение и действие выбираются из события.</p>
+        <table>
+          <thead><tr><th>Событие</th><th>Что делает</th><th>Identity</th></tr></thead>
+          <tbody>
+            <tr><td><code>push</code> в <code>main</code> (merge PR)</td><td>what-if → <code>scripts/infra-deploy.sh dev</code></td><td><code>id-studiopass-github-dev</code></td></tr>
+            <tr><td><strong>Run workflow</strong>: <code>prod</code> + <code>deploy</code></td><td>ждёт <strong>Approve</strong> → what-if → <code>infra-deploy.sh prod</code> (deny settings <code>denyWriteAndDelete</code>)</td><td><code>id-studiopass-github-prod</code></td></tr>
+            <tr><td><strong>Run workflow</strong>: <code>…</code> + <code>destroy</code></td><td>(prod — после Approve) <code>infra-destroy.sh</code></td><td>identity окружения</td></tr>
+          </tbody>
+        </table>
+        <details class="qa"><summary>Весь cd.yml</summary>
+        <pre><code class="language-yaml"># Deployment of the workload stack.
+#   push to main (a merged PR) -&gt; deploy dev
+#   Run workflow (workflow_dispatch) -&gt; deploy or destroy dev or prod; prod waits for approval
+# The jobs call the same scripts as a developer does locally.
+name: cd
+
 on:
-  push: { branches: [main] }
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
-      deployProd: { type: boolean, default: false }
-permissions: { id-token: write, contents: read }
+      environment:
+        description: Target environment
+        type: choice
+        options: [dev, prod]
+        default: prod
+      action:
+        description: deploy = create or update the stack; destroy = delete every resource of the environment
+        type: choice
+        options: [deploy, destroy]
+        default: deploy
+
+run-name: ${{ github.event_name == 'push' &amp;&amp; 'deploy dev' || format('{0} {1}', inputs.action, inputs.environment) }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BICEP_VERSION: v0.50.24
+
 jobs:
-  dev:
-    runs-on: ubuntu-latest
-    environment: dev                 # federated subject: repo:...:environment:dev
+  workload:
+    name: ${{ github.event_name == 'push' &amp;&amp; 'deploy' || inputs.action }} ${{ github.event_name == 'push' &amp;&amp; 'dev' || inputs.environment }}
+    runs-on: ubuntu-24.04
+    # The environment does three things: picks AZURE_CLIENT_ID, puts "environment:&lt;name&gt;" into the
+    # OIDC subject (the only subject the identity trusts), and for prod waits for a reviewer.
+    environment: ${{ github.event_name == 'push' &amp;&amp; 'dev' || inputs.environment }}
+    # Queue deployments to the same environment; never cancel one that is running.
+    concurrency:
+      group: deploy-${{ github.event_name == 'push' &amp;&amp; 'dev' || inputs.environment }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TARGET: ${{ github.event_name == 'push' &amp;&amp; 'dev' || inputs.environment }}
+      ACTION: ${{ github.event_name == 'push' &amp;&amp; 'deploy' || inputs.action }}
+      # prod: the pipeline itself may still write to resources the deny settings protect.
+      DENY_EXCLUDED_PRINCIPALS: ${{ vars.AZURE_PRINCIPAL_ID }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: azure/login@v2
-        with: { client-id: ${{ vars.AZURE_CLIENT_ID }}, tenant-id: ${{ vars.AZURE_TENANT_ID }}, subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }} }
-      - run: scripts/infra-deploy.sh dev
-  prod:
-    needs: dev
-    if: github.event_name == 'workflow_dispatch' &amp;&amp; inputs.deployProd
-    runs-on: ubuntu-latest
-    environment: prod                # waits for approval
-    steps:
-      - uses: actions/checkout@v4
-      - uses: azure/login@v2
-        with: { client-id: ${{ vars.AZURE_CLIENT_ID }}, tenant-id: ${{ vars.AZURE_TENANT_ID }}, subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }} }
-      - run: EXCLUDED=$(az identity show -g rg-studiopass-platform-gwc-01 -n id-studiopass-github-prod --query principalId -o tsv) scripts/infra-deploy.sh prod</code></pre>
-        <p class="check">Merge PR → job <code>dev</code> зелёный. Actions → cd → Run workflow с <code>deployProd</code> → job <code>prod</code> ждёт Approve → после подтверждения стек prod создан. Попробуй удалить в портале <code>log-studiopass-prod-gwc-01</code> — отказ из-за deny assignment. Затем <code>scripts/infra-destroy.sh prod</code> (под своим логином: deny settings удаляются вместе со стеком).</p>
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Bicep
+        run: az bicep install --version "$BICEP_VERSION"
+
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: What-if
+        if: env.ACTION == 'deploy'
+        run: scripts/infra-whatif.sh "$TARGET"
+
+      - name: Deploy
+        if: env.ACTION == 'deploy'
+        run: scripts/infra-deploy.sh "$TARGET"
+
+      - name: Destroy
+        if: env.ACTION == 'destroy'
+        run: scripts/infra-destroy.sh "$TARGET"
+</code></pre>
+        </details>
+        <div class="callout why"><strong>Почему так</strong>
+          <ul>
+            <li><strong><code>environment:</code> делает три вещи сразу</strong>: выбирает <code>AZURE_CLIENT_ID</code> этого окружения, кладёт <code>environment:&lt;name&gt;</code> в subject OIDC-токена (другой subject identity не примет) и для prod ждёт reviewer'а.</li>
+            <li><strong><code>concurrency</code> без отмены</strong>: деплои в одно окружение встают в очередь; прерванный посередине деплой стека хуже, чем лишняя минута ожидания.</li>
+            <li><strong>Исключение из deny settings — сама prod-identity</strong> (<code>--deny-settings-excluded-principals</code>, переменная <code>AZURE_PRINCIPAL_ID</code> в environment prod): люди в портале prod не меняют, а pipeline в части B сможет выкладывать код. Principal ID кладёт <code>github-setup.sh</code> — у CI-identity нет прав на платформенную группу, чтобы узнать его самой.</li>
+            <li><strong>Уничтожение — тоже через pipeline</strong> (<code>action: destroy</code>): для prod это так же требует approval, как и создание.</li>
+          </ul>
+        </div>
+        <p class="check">Merge PR → job <code>dev</code> зелёный. Actions → cd → Run workflow с <code>deployProd</code> → job <code>prod</code> ждёт Approve → после подтверждения стек prod создан. Попробуй удалить в портале <code>log-studiopass-prod-gwc-01</code> — отказ из-за deny assignment. Затем Run workflow → <code>prod</code> + <code>destroy</code> → Approve: стек и его deny assignment удалены, группа осталась.</p>
         <p>Конец части A: тег <code>lesson-01a</code>.</p>
       </div>
     </section>

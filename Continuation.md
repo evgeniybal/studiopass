@@ -6,7 +6,7 @@
 
 Открой Claude Code в репозитории и напиши:
 
-> Прочитай Continuation.md и продолжим урок 1 с шага A8.
+> Прочитай Continuation.md и продолжим урок 1 с проверки шага A9.
 
 ## Где мы сейчас
 
@@ -19,7 +19,8 @@
   - ✅ **A5** — workload-стек `studiopass-workload` в `rg-studiopass-dev-gwc-01`: `infra/modules/monitoring.bicep` (`log-` + `appi-studiopass-dev-gwc-01`), `infra/workload/env/{dev,prod}.bicepparam`, `scripts/infra-{whatif,deploy,destroy}.sh`. Цикл deploy → destroy → deploy проверен (workspace восстанавливается из soft-delete).
   - ✅ **A6** — удостоверения CI в `rg-studiopass-platform-gwc-01`: `id-studiopass-github-{plan,dev,prod}` с federated credentials (immutable subject `repo:evgeniybal@13434915/studiopass@1491695776:...`), custom role «StudioPass What-If Reader» для plan, Contributor + RBAC Administrator с ABAC-условием (список ролей по окружению, prod — только ServicePrincipal, запрет на себя) для dev/prod, prod — ещё Deployment Stack Owner. Client ID — в выходах стека: `az stack sub show -n studiopass-platform --query outputs`.
   - ✅ **A7** — GitHub настроен скриптом `scripts/github-setup.sh` (идемпотентный, ID берёт из Azure): environments `dev` и `prod` (только из `main`; prod — required reviewer), секреты `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` (ради маскирования в публичных логах), переменные `AZURE_CLIENT_ID_PLAN` + `AZURE_CLIENT_ID` в каждом environment, ruleset `main` (только PR, squash, без force push и bypass). Первый PR — этот шаг.
-  - ⏭️ **A8 — следующий**: `.github/workflows/ci.yml` — на PR: build, test, `bicep lint`, what-if dev комментарием в PR (plan-identity). После первого прогона — добавить проверку в ruleset как обязательную.
+  - ✅ **A8** — `.github/workflows/ci.yml`: `build`, `bicep`, `what-if (dev)` (комментарий в PR, `--validation-level ProviderNoRbac`) — обязательные проверки ruleset.
+  - ⏭️ **A9 — в процессе**: `.github/workflows/cd.yml` — merge → dev; Run workflow → `dev|prod` × `deploy|destroy`, prod с approval и deny settings (исключение — prod-identity, переменная `AZURE_PRINCIPAL_ID`). Проверить: prod deploy → попытка удалить ресурс в портале → prod destroy. Затем тег `lesson-01a`.
 
 ## Принятые решения
 
