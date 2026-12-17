@@ -71,6 +71,7 @@ jobs:
     # (::add-mask:: would be too late: the step header prints the value before the mask applies.)
     env:
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      DEVELOPER_PRINCIPAL_ID: ${{ secrets.DEVELOPER_PRINCIPAL_ID }} # dev.bicepparam; same value as locally
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

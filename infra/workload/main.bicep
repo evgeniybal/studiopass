@@ -15,9 +15,14 @@ param regionCode string = 'gwc'
 @description('Log Analytics daily ingestion cap in GB.')
 param logDailyQuotaGb int = 1
 
+@description('Object ID of the developer who gets data roles. Set only in dev (ADR-0001).')
+param developerPrincipalId string = ''
+
 // The platform layer owns the tags; resources inherit them from their group.
 var tags = resourceGroup().tags
 var suffix = '${environmentName}-${regionCode}-01'
+// Globally unique names (Key Vault, Storage) get a stable suffix instead of "-01".
+var unique = take(uniqueString(subscription().id, environmentName), 6)
 
 module monitoring '../modules/monitoring.bicep' = {
   name: 'monitoring'
@@ -30,5 +35,35 @@ module monitoring '../modules/monitoring.bicep' = {
   }
 }
 
+var webIdentityName = 'id-studiopass-web-${suffix}'
+
+module webIdentity '../modules/user-identity.bicep' = {
+  name: 'web-identity'
+  params: {
+    name: webIdentityName
+    location: location
+    tags: tags
+  }
+}
+
+module keyVault '../modules/keyvault.bicep' = {
+  name: 'key-vault'
+  params: {
+    name: 'kv-sp-${environmentName}-${regionCode}-${unique}'
+    location: location
+    tags: tags
+    secretReaders: [
+      {
+        principalId: webIdentity.outputs.principalId
+        nameSeed: resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', webIdentityName)
+      }
+    ]
+    developerPrincipalId: developerPrincipalId
+  }
+}
+
 output workspaceId string = monitoring.outputs.workspaceId
 output appInsightsId string = monitoring.outputs.appInsightsId
+output webIdentityClientId string = webIdentity.outputs.clientId
+output keyVaultName string = keyVault.outputs.name
+output keyVaultUri string = keyVault.outputs.uri

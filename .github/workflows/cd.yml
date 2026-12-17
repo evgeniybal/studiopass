@@ -51,6 +51,8 @@ jobs:
       ACTION: ${{ github.event_name == 'push' && 'deploy' || inputs.action }}
       # prod: the pipeline itself may still write to resources the deny settings protect.
       DENY_EXCLUDED_PRINCIPALS: ${{ vars.AZURE_PRINCIPAL_ID }}
+      # dev.bicepparam gives this person data roles; prod.bicepparam ignores it.
+      DEVELOPER_PRINCIPAL_ID: ${{ secrets.DEVELOPER_PRINCIPAL_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

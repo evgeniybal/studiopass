@@ -1159,42 +1159,51 @@ jobs:
       <div class="step" id="step-b1">
         <h3>Шаг B1. id-web и Key Vault</h3>
         <p class="goal">Цель: у Web есть удостоверение, которое может читать секреты; ты (только в dev) — управлять ими.</p>
-        <p>Сначала портал: мастер создания Key Vault (можно не создавать) — <em>Access configuration</em>, soft delete retention, purge protection.</p>
+        <p>Сначала портал: мастер создания Key Vault (не создавать) — <em>Pricing tier</em>, <em>Days to retain deleted vaults</em>, <em>Purge protection</em> (подсказка (i)), <em>Access configuration → Permission model</em>. Потом эксперимент с «корзиной» в CLI:</p>
+        <pre><code class="language-bash">KV=kv-sp-test-$RANDOM
+az keyvault create -n $KV -g rg-studiopass-dev-gwc-01 -l germanywestcentral --retention-days 7
+az keyvault delete -n $KV                                   # -&gt; soft delete ("recycle bin")
+az keyvault list-deleted --query "[].name" -o tsv            # it is there
+az keyvault create -n $KV -g rg-studiopass-dev-gwc-01 -l germanywestcentral   # ERROR: the name is taken
+az keyvault purge -n $KV                                    # empty the bin: the name is free</code></pre>
+        <p>Код: <code>infra/modules/user-identity.bicep</code>, <code>infra/modules/keyvault.bicep</code>, подключение в <code>infra/workload/main.bicep</code>.</p>
         <pre><code class="language-ini">// infra/modules/keyvault.bicep (fragment)
-resource vault 'Microsoft.KeyVault/vaults@2026-02-01' = {   // API version: check
-  name: vaultName                       // kv-sp-dev-gwc-<unique>
+resource vault 'Microsoft.KeyVault/vaults@2026-05-15' = {
+  name: name                                   // kv-sp-dev-gwc-&lt;uniqueString(subscription, env), 6&gt;
   location: location
   tags: tags
   properties: {
     tenantId: tenant().tenantId
-    sku: { family: 'A', name: 'standard' }
-    enableRbacAuthorization: true       // explicit; default since 2026-02-01; also audited by policy
-    softDeleteRetentionInDays: 7
-    // enablePurgeProtection: NOT set in dev — irreversible, blocks infra-destroy
+    sku: { family: 'A', name: 'standard' }     // premium = keys in HSM; secrets are the same
+    enableRbacAuthorization: true
+    softDeleteRetentionInDays: 7               // cannot be changed after creation
+    publicNetworkAccess: 'Enabled'             // private endpoint: lesson 9
+    // enablePurgeProtection: not set — irreversible, keeps the name taken after infra-destroy.sh
   }
 }
 
-@secure()
-param demoSecretValue string = newGuid()   // generated per deployment, never stored anywhere
-
-resource demoSecret 'Microsoft.KeyVault/vaults/secrets@2026-02-01' = {
-  parent: vault
-  name: 'demo-secret'
-  properties: { value: demoSecretValue }
-}
-
-var secretsUser = '4633458b-17de-408a-b874-0445c86b69e6'
-resource webCanRead 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(vault.id, webPrincipalId, secretsUser)   // deterministic = idempotent
-  scope: vault
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', secretsUser)
-    principalId: webPrincipalId
-    principalType: 'ServicePrincipal'
+resource readers 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
+  for reader in secretReaders: {
+    name: guid(vault.id, reader.nameSeed, roles.secretsUser)   // nameSeed = identity resource ID
+    scope: vault                                                 // the vault, not the resource group
+    properties: {
+      roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.secretsUser)
+      principalId: reader.principalId
+      principalType: 'ServicePrincipal'
+    }
   }
-}
-// developer gets Key Vault Secrets Officer only if developerPrincipalId is set (dev.bicepparam)</code></pre>
-        <p>В <code>infra-destroy.sh</code> добавляется purge удалённого хранилища этого окружения, иначе имя будет занято 7 дней.</p>
+]
+// + Key Vault Secrets Officer for developerPrincipalId (principalType: 'User'), only if it is set (dev)</code></pre>
+        <div class="callout why"><strong>Почему так</strong>
+          <ul>
+            <li><strong>Значения секретов не в Bicep.</strong> Код создаёт сейф и выдаёт права; секрет кладёт человек (в dev у тебя Secrets Officer) или функция ротации. <code>newGuid()</code> в параметре давал бы новую версию секрета на каждом деплое и шум в what-if каждого PR.</li>
+            <li><strong>Роли на хранилище, а не на группу</strong>: <code>id-web</code> читает секреты только этого хранилища.</li>
+            <li><strong>user-assigned <code>id-web</code></strong>: существует до приложения (роль можно выдать заранее) и переживает его пересоздание.</li>
+            <li><strong>Разработчик в dev</strong>: <code>developerPrincipalId</code> — в <code>dev.bicepparam</code> через <code>readEnvironmentVariable('DEVELOPER_PRINCIPAL_ID', '')</code>. Локально <code>scripts/_env.sh</code> берёт его из <code>az ad signed-in-user</code>, в CI — secret <code>DEVELOPER_PRINCIPAL_ID</code>. Значение должно совпадать, иначе каждый деплой то добавлял бы, то удалял роль.</li>
+            <li><strong>Purge в <code>infra-destroy.sh</code></strong> — только локально: purge — операция уровня подписки, а давать её CI нельзя (pipeline dev смог бы стереть хранилище prod). Из pipeline — предупреждение.</li>
+            <li><strong>ABAC-условие из A6 работает здесь впервые</strong>: dev-identity CI назначает Secrets User сервисному принципалу и Secrets Officer пользователю — обе роли и оба типа есть в списке dev.</li>
+          </ul>
+        </div>
         <p class="check">В портале у хранилища <em>IAM</em> — роли <code>id-web</code> и твоя (только dev); секрет <code>demo-secret</code> есть. Прочитать значение в prod ты не можешь — нет роли, это и требовалось.</p>
       </div>
 

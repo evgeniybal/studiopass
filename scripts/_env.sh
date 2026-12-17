@@ -17,3 +17,10 @@ RG="rg-studiopass-${ENV}-gwc-01" # created by the platform layer (scripts/platfo
 STACK=studiopass-workload
 TEMPLATE=infra/workload/main.bicep
 PARAMS="infra/workload/env/${ENV}.bicepparam"
+
+# dev: the developer gets data roles (ADR-0001). CI passes the ID as a secret; locally it is whoever
+# is signed in. Must be the same in both, or every deployment would add or remove the role.
+if [ "$ENV" = dev ] && [ -z "${DEVELOPER_PRINCIPAL_ID:-}" ]; then
+  DEVELOPER_PRINCIPAL_ID=$(az ad signed-in-user show --query id -o tsv)
+fi
+export DEVELOPER_PRINCIPAL_ID="${DEVELOPER_PRINCIPAL_ID:-}"

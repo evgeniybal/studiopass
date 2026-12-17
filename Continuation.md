@@ -22,7 +22,7 @@
   - ✅ **A8** — `.github/workflows/ci.yml`: `build`, `bicep`, `what-if (dev)` (комментарий в PR, `--validation-level ProviderNoRbac`) — обязательные проверки ruleset.
   - ✅ **A9** — `.github/workflows/cd.yml`: merge → dev; Run workflow → `dev|prod` × `deploy|destroy`, prod с approval и deny settings (исключение — prod-identity, `AZURE_PRINCIPAL_ID`). Проверено: dev после merge, prod после Approve. Находка: удаление группы целиком обходит deny assignments (ограничение stacks); платформа восстановлена повторным деплоем.
   - ✅ **Часть A закончена** — тег `lesson-01a`.
-  - ⏭️ **B1 — следующий**: `id-web` (user-assigned MI) и Key Vault (RBAC, без purge protection) в workload-стеке; сначала портал.
+  - ⏭️ **B1 — в процессе**: `id-studiopass-web-dev-gwc-01` + `kv-sp-dev-gwc-nsy6ed` (RBAC, 7 дней soft delete, без purge protection), роли на хранилище: Secrets User для id-web, Secrets Officer для разработчика (только dev; secret `DEVELOPER_PRINCIPAL_ID` в GitHub). После merge: положить `demo-secret` через CLI, проверить IAM.
   - Не проверено: ветка `destroy` в `cd.yml` через pipeline (по желанию: Run workflow → `dev` + `destroy`, следующий merge вернёт dev).
 
 ## Принятые решения
@@ -48,6 +48,7 @@
 - **Прямой push в `main` запрещён** (ruleset с шага A7, без исключений): ветка → `gh pr create` → merge (squash). Ветки: `lesson-NN/<что>`.
 - **Allowed locations**: во всей подписке можно создавать только в `germanywestcentral`. Новый регион — строка в `allowedLocations` (`infra/platform/main.bicep`) и `scripts/platform-deploy.sh deploy`.
 - **Contributor не умеет deny settings** → удостоверению CI для prod нужна ещё роль Azure Deployment Stack Owner.
+- **Key Vault после destroy**: локальный `infra-destroy.sh` делает purge; через pipeline — нет (нет прав уровня подписки), имя занято 7 дней → `az keyvault purge` руками.
 - **Удаление группы обходит deny settings.** Prod-группу не удалять руками; если удалили — `scripts/platform-deploy.sh deploy` вернёт группу и роли CI.
 - **Bicep CLI 0.50.24+** (`az bicep upgrade`): в 0.49 нет типов budgets `2026-06-01`, а линтер (`bicepconfig.json`) не пропускает версии API старше 730 дней.
 - **Aspire 17**: проект регистрируется через `AddDotnetProject(...)`, не `AddProject<Projects.X>`.
