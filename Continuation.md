@@ -50,7 +50,6 @@
 
 ## Открытые вопросы (решим по ходу урока 1)
 
-- Хватит ли custom role «StudioPass What-If Reader» для what-if с модулями (проверим в A8 на реальном PR).
 - Лимит бесплатных App Configuration на подписку (1 или 3): если prod не создастся — Developer tier.
 - `az webapp deploy` при отключённой basic-аутентификации — проверить, что идёт по токену Entra ID.
 - Пометки «(проверить)» в уроке: интервал обновления Key Vault references, версии API в Bicep.
