@@ -1210,30 +1210,50 @@ resource readers 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
       <div class="step" id="step-b2">
         <h3>Шаг B2. App Configuration</h3>
         <p class="goal">Цель: хранилище настроек без ключей доступа: одна настройка и одна ссылка на Key Vault.</p>
+        <p>Сначала портал: мастер App Configuration (не создавать) — <em>Pricing tier</em> (Free / Developer / Standard / Premium), <em>Access keys</em>, <em>Azure Resource Manager Authentication Mode</em> (Local / Pass-through).</p>
+        <p>Код: <code>infra/modules/appconfig.bicep</code>, подключение в <code>infra/workload/main.bicep</code>. До него — PR в платформу: App Configuration Data Owner для CI-identity (см. ниже).</p>
         <pre><code class="language-ini">// infra/modules/appconfig.bicep (fragment)
-resource store 'Microsoft.AppConfiguration/configurationStores@2024-06-01' = {   // API version: check
-  name: storeName                      // appcs-sp-dev-gwc-<unique>
+resource store 'Microsoft.AppConfiguration/configurationStores@2024-06-01' = {   // newest non-preview
+  name: name                               // appcs-sp-dev-gwc-&lt;unique&gt;
   location: location
   tags: tags
-  sku: { name: 'free' }
-  properties: { disableLocalAuth: true }   // Entra ID + RBAC only
-}
-
-resource greeting 'Microsoft.AppConfiguration/configurationStores/keyValues@2024-06-01' = {
-  parent: store
-  name: 'Web:Greeting'
-  properties: { value: 'StudioPass скоро откроется' }
-}
-
-resource demoSecretRef 'Microsoft.AppConfiguration/configurationStores/keyValues@2024-06-01' = {
-  parent: store
-  name: 'Web:DemoSecret'
+  sku: { name: sku }                       // free; prod may need developer (free stores are limited)
   properties: {
-    contentType: 'application/vnd.microsoft.appconfig.keyvaultref+json;charset=utf-8'
-    value: '{"uri":"${vaultUri}secrets/demo-secret"}'   // a reference, not the value
+    disableLocalAuth: true                 // no access keys: Entra ID + RBAC only
+    dataPlaneProxy: {
+      authenticationMode: 'Pass-through'   // ARM writes key-values AS THE CALLER
+      privateLinkDelegation: 'Disabled'
+    }
   }
-}</code></pre>
-        <p>Роли: <em>App Configuration Data Reader</em> для <code>id-web</code>, <em>Data Owner</em> для тебя только в dev. Если второе бесплатное хранилище (prod) не создаётся из-за лимита Free — prod берёт Developer (параметр в <code>prod.bicepparam</code>).</p>
+}
+
+resource values 'Microsoft.AppConfiguration/configurationStores/keyValues@2024-06-01' = [
+  for kv in keyValues: {
+    parent: store
+    name: kv.key                           // 'Web:Greeting' — ':' is the section separator
+    properties: { value: kv.value, contentType: kv.?contentType ?? '' }
+  }
+]
+// + App Configuration Data Reader for id-web, Data Owner for the developer (dev only)
+
+// infra/workload/main.bicep (fragment)
+var keyVaultUri = 'https://${keyVaultName}${environment().suffixes.keyvaultDns}/'   // known before deployment
+keyValues: [
+  { key: 'Web:Greeting', value: 'StudioPass скоро откроется (${environmentName})' }
+  {
+    key: 'Web:DemoSecret'                  // a Key Vault reference: a pointer, not the value
+    value: '{"uri":"${keyVaultUri}secrets/demo-secret"}'
+    contentType: 'application/vnd.microsoft.appconfig.keyvaultref+json;charset=utf-8'
+  }
+]</code></pre>
+        <div class="callout why"><strong>Почему так</strong>
+          <ul>
+            <li><strong>Настройки как код требуют прав на данные.</strong> С <code>disableLocalAuth: true</code> ARM пишет ключи только в режиме <em>Pass-through</em> — от имени того, кто деплоит. Значит, pipeline нужна роль <em>App Configuration Data Owner</em>. Себе её CI выдать не может (запрет из A6) — её выдаёт платформа, на группу окружения (хранилище принадлежит workload-стеку и может пересоздаваться). Отсюда отдельный платформенный PR перед этим шагом.</li>
+            <li><strong>Ссылка на Key Vault, а не значение</strong>: App Configuration хранит только URI секрета; секрет читает само приложение своей identity (у <code>id-web</code> — Secrets User на хранилище из B1). Ссылка без версии — значит, всегда последняя версия секрета.</li>
+            <li><strong>URI хранилища — из переменной</strong>, а не из <code>keyVault.outputs.uri</code>: тогда what-if показывает настоящее значение, а не <code>reference(...)</code>.</li>
+            <li><strong>Free</strong>: 1000 запросов в день, без SLA и без soft delete. Лимит бесплатных хранилищ на подписку документация называет по-разному (1 или 3 на регион) — проверим, когда создадим prod; запасной вариант — <code>appConfigSku = 'developer'</code> в <code>prod.bicepparam</code>.</li>
+          </ul>
+        </div>
         <p class="check">В портале <em>Configuration explorer</em> (аутентификация через Entra ID) — оба ключа; у <code>Web:DemoSecret</code> тип «Key Vault reference».</p>
       </div>
 

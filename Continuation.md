@@ -22,7 +22,8 @@
   - ✅ **A8** — `.github/workflows/ci.yml`: `build`, `bicep`, `what-if (dev)` (комментарий в PR, `--validation-level ProviderNoRbac`) — обязательные проверки ruleset.
   - ✅ **A9** — `.github/workflows/cd.yml`: merge → dev; Run workflow → `dev|prod` × `deploy|destroy`, prod с approval и deny settings (исключение — prod-identity, `AZURE_PRINCIPAL_ID`). Проверено: dev после merge, prod после Approve. Находка: удаление группы целиком обходит deny assignments (ограничение stacks); платформа восстановлена повторным деплоем.
   - ✅ **Часть A закончена** — тег `lesson-01a`.
-  - ⏭️ **B1 — в процессе**: `id-studiopass-web-dev-gwc-01` + `kv-sp-dev-gwc-nsy6ed` (RBAC, 7 дней soft delete, без purge protection), роли на хранилище: Secrets User для id-web, Secrets Officer для разработчика (только dev; secret `DEVELOPER_PRINCIPAL_ID` в GitHub). После merge: положить `demo-secret` через CLI, проверить IAM.
+  - ✅ **B1** — `id-studiopass-web-dev-gwc-01` + `kv-sp-dev-gwc-nsy6ed` (RBAC, 7 дней soft delete, без purge protection), роли на хранилище: Secrets User для id-web, Secrets Officer для разработчика (только dev; secret `DEVELOPER_PRINCIPAL_ID`). `demo-secret` положен руками.
+  - ⏭️ **B2 — в процессе**: платформа выдала CI-identity App Configuration Data Owner (PR №6, задеплоено). `appcs-sp-dev-gwc-nsy6ed` (Free, без ключей доступа, Pass-through), ключи `Web:Greeting` и `Web:DemoSecret` (ссылка на Key Vault), Data Reader для id-web, Data Owner для разработчика. Проверить после merge: Configuration explorer в портале; следующий PR покажет, хватит ли plan-identity прав для what-if ключей (Pass-through читает от имени вызывающего).
   - Не проверено: ветка `destroy` в `cd.yml` через pipeline (по желанию: Run workflow → `dev` + `destroy`, следующий merge вернёт dev).
 
 ## Принятые решения
