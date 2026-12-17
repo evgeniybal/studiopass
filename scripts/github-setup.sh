@@ -46,17 +46,23 @@ setup_environment() {
 setup_environment dev '[]'
 setup_environment prod "[{\"type\": \"User\", \"id\": $REVIEWER_ID}]"
 
-# ---- variables (not secrets: an ID alone grants nothing without a matching OIDC token) ----
-gh variable set AZURE_TENANT_ID --repo "$REPO" --body "$TENANT_ID"
-gh variable set AZURE_SUBSCRIPTION_ID --repo "$REPO" --body "$SUBSCRIPTION_ID"
+# ---- identifiers ----
+# None of them is a credential: an ID grants nothing without an OIDC token with the right subject.
+# Tenant and subscription are secrets anyway: the repo is public, and GitHub masks secrets in all logs.
+gh secret set AZURE_TENANT_ID --repo "$REPO" --body "$TENANT_ID"
+gh secret set AZURE_SUBSCRIPTION_ID --repo "$REPO" --body "$SUBSCRIPTION_ID"
+gh variable delete AZURE_TENANT_ID --repo "$REPO" 2>/dev/null || true # moved to secrets
+gh variable delete AZURE_SUBSCRIPTION_ID --repo "$REPO" 2>/dev/null || true
 gh variable set AZURE_CLIENT_ID_PLAN --repo "$REPO" --body "$PLAN_CLIENT_ID" # PR jobs run without an environment
 gh variable set AZURE_CLIENT_ID --repo "$REPO" --env dev --body "$DEV_CLIENT_ID"
 gh variable set AZURE_CLIENT_ID --repo "$REPO" --env prod --body "$PROD_CLIENT_ID"
 
 # ---- ruleset on the default branch ----
 # Changes only through pull requests; no force pushes; the branch cannot be deleted.
-# 0 required approvals: one person cannot approve their own PR. The required CI check is
-# added in step A8, after ci.yml has run once (requiring a check that never ran blocks every merge).
+# 0 required approvals: one person cannot approve their own PR.
+# Required checks = job names in .github/workflows/ci.yml. integration_id 15368 is the GitHub Actions
+# app: a check with the same name reported by anything else does not count.
+# Add a check here only after it has run once: requiring a check that never ran blocks every merge.
 RULESET=$(jq -n '{
     name: "main",
     target: "branch",
@@ -73,6 +79,15 @@ RULESET=$(jq -n '{
           require_last_push_approval: false,
           required_review_thread_resolution: true,
           allowed_merge_methods: ["squash"]
+      } },
+      { type: "required_status_checks", parameters: {
+          strict_required_status_checks_policy: false,
+          do_not_enforce_on_create: false,
+          required_status_checks: [
+            { context: "build", integration_id: 15368 },
+            { context: "bicep", integration_id: 15368 },
+            { context: "what-if (dev)", integration_id: 15368 }
+          ]
       } }
     ]
   }')

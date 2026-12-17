@@ -1,0 +1,118 @@
+# Pull request checks: build and test, Bicep lint, and a what-if of the dev environment as a PR comment.
+# Job names are the required status checks of the "main" ruleset (scripts/github-setup.sh): keep them in sync.
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+
+# Least privilege by default; the what-if job asks for more.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # bash -eo pipefail: a failing command inside a pipe fails the step
+
+env:
+  BICEP_VERSION: v0.50.24 # the runner image ships an older one
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-24.04
+    steps:
+      # Actions are pinned to a commit SHA: a tag can be moved to other code, a SHA cannot.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: dotnet build --configuration Release # warnings are errors (Directory.Build.props)
+      - name: Test
+        run: dotnet test --configuration Release --no-build
+
+  bicep:
+    name: bicep
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Bicep
+        run: az bicep install --version "$BICEP_VERSION"
+      - name: Lint
+        run: |
+          az bicep lint --file infra/platform/main.bicep
+          az bicep lint --file infra/workload/main.bicep
+      - name: Build workload parameter files
+        run: |
+          for f in infra/workload/env/*.bicepparam; do
+            az bicep build-params --file "$f" --stdout > /dev/null
+            echo "$f: ok"
+          done
+
+  what-if:
+    name: what-if (dev)
+    needs: bicep
+    # Pull requests from forks get no OIDC token; the job is skipped for them.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # OIDC token for azure/login: subject "repo:...:pull_request"
+      pull-requests: write # the what-if comment
+    # Public repository: logs and PR comments are public. Tenant and subscription IDs are not
+    # credentials, but they are kept as secrets so that GitHub masks them in every log line.
+    # (::add-mask:: would be too late: the step header prints the value before the mask applies.)
+    env:
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Bicep
+        run: az bicep install --version "$BICEP_VERSION"
+
+      # No secret: GitHub signs a short-lived token, Entra ID checks it against the
+      # federated credential of id-studiopass-github-plan and returns an Azure token.
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_PLAN }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # Logs mask the subscription ID, PR comments do not: replace it before it gets there.
+      - name: What-if
+        run: |
+          scripts/infra-whatif.sh dev 2>&1 \
+            | sed -e 's/\x1b\[[0-9;]*m//g' -e "s/${AZURE_SUBSCRIPTION_ID}/<subscription>/g" \
+            | tee whatif.txt
+
+      - name: Comment on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          summary=$(grep -m1 '^Resource changes' whatif.txt || echo 'No resource changes.')
+          {
+            echo "### What-if: dev"
+            echo
+            echo "**${summary}** (commit ${HEAD_SHA::7})"
+            echo
+            echo "<details><summary>Details</summary>"
+            echo
+            echo '```text'
+            head -c 60000 whatif.txt
+            echo '```'
+            echo
+            echo "</details>"
+            echo
+            echo "_What-if compares the template with Azure. It does not show what the deployment stack deletes: resources removed from the template._"
+          } > comment.md
+          # One comment per PR, updated on every push.
+          gh pr comment "$PR" --body-file comment.md --edit-last --create-if-none
