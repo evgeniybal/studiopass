@@ -983,6 +983,9 @@ jobs:
     # (::add-mask:: would be too late: the step header prints the value before the mask applies.)
     env:
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }} # appears in what-if as a vault property
+      AZURE_CLIENT_ID_PLAN: ${{ vars.AZURE_CLIENT_ID_PLAN }} # appears in authorization errors
+      DEVELOPER_PRINCIPAL_ID: ${{ secrets.DEVELOPER_PRINCIPAL_ID }} # dev.bicepparam; same value as locally
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -997,20 +1000,39 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      # Logs mask the subscription ID, PR comments do not: replace it before it gets there.
+      # Logs mask secrets, PR comments do not: replace every secret ID before it gets there.
       - name: What-if
+        id: whatif
+        continue-on-error: true # the comment below reports a failure too; the last step fails the job
         run: |
-          scripts/infra-whatif.sh dev 2&gt;&amp;1 \
-            | sed -e 's/\x1b\[[0-9;]*m//g' -e "s/${AZURE_SUBSCRIPTION_ID}/&lt;subscription&gt;/g" \
-            | tee whatif.txt
+          redact=(-e 's/\x1b\[[0-9;]*m//g')
+          for pair in "subscription=$AZURE_SUBSCRIPTION_ID" "tenant=$AZURE_TENANT_ID" \
+                      "developer=$DEVELOPER_PRINCIPAL_ID" "plan-client=$AZURE_CLIENT_ID_PLAN"; do
+            [ -n "${pair#*=}" ] &amp;&amp; redact+=(-e "s/${pair#*=}/&lt;${pair%%=*}&gt;/gI")
+          done
+          scripts/infra-whatif.sh dev 2&gt;&amp;1 | sed "${redact[@]}" | tee whatif.txt
 
+      # Always update the comment: a stale "no changes" from an older commit is worse than none.
       - name: Comment on the pull request
+        if: always()
         env:
+          OUTCOME: ${{ steps.whatif.outcome }}
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          summary=$(grep -m1 '^Resource changes' whatif.txt || echo 'No resource changes.')
+          touch whatif.txt
+          if [ "$OUTCOME" = success ]; then
+            summary=$(grep -m1 '^Resource changes' whatif.txt || echo 'No resource changes.')
+            if grep -q '^What-if diagnostics' whatif.txt; then
+              summary="${summary} ⚠ Some modules were not evaluated: see diagnostics at the end"
+            fi
+          else
+            # Error output names the caller ("The client '...' with object id '...'"). Log masking does
+            # not apply to files, so the raw output stays out of the public comment: link the masked log.
+            summary="What-if FAILED: see the job log"
+            echo "What-if failed. Details: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" &gt; whatif.txt
+          fi
           {
             echo "### What-if: dev"
             echo
@@ -1028,6 +1050,10 @@ jobs:
           } &gt; comment.md
           # One comment per PR, updated on every push.
           gh pr comment "$PR" --body-file comment.md --edit-last --create-if-none
+
+      - name: Fail if what-if failed
+        if: steps.whatif.outcome == 'failure'
+        run: exit 1
 </code></pre>
         </details>
         <div class="callout why"><strong>Почему так</strong>
@@ -1040,6 +1066,8 @@ jobs:
             <li><strong>What-if по умолчанию проверяет права на запись</strong>, как настоящий деплой: первый прогон упал с <code>does not have permission to perform action 'Microsoft.Resources/deployments/write'</code> (и <code>workspaces/write</code>, <code>components/write</code>). Решение — <code>az deployment group what-if --validation-level ProviderNoRbac</code>: полная проверка, но на каждый ресурс проверяется только чтение. Тогда plan-identity хватает custom role <code>*/read</code> + <code>whatIf/action</code>.</li>
             <li><strong>Шум what-if у Application Insights</strong>: <code>+ properties.Flow_Type: "Bluefield"</code> и <code>+ properties.Request_Source: "rest"</code> на каждом прогоне. Провайдер дополняет шаблон этими значениями, но не возвращает их при чтении — реального изменения нет.</li>
             <li><strong>Az CLI 2.93 на runner'е</strong> уже пишет «Move to Deployment Stacks What-If» — what-if для стеков вышел в GA. Когда он появится в локальном CLI, перейдём на него: он показывает и удаления стека.</li>
+            <li><strong>What-if молча пропускает модули</strong> (<code>NestedDeploymentShortCircuited</code>), если параметр модуля зависит от выхода другого модуля (<code>reference()</code>). В обычном выводе — ни слова; причина видна только в JSON (<code>diagnostics</code>). <code>infra-whatif.sh</code> печатает diagnostics, комментарий PR помечает такой результат «⚠ Some modules were not evaluated». Лечится в шаблоне: в модуль передаём <em>имя</em> identity, модуль находит её через <code>existing</code>.</li>
+            <li><strong>При ошибке комментарий не публикует вывод</strong>: в тексте ошибки ARM есть client ID и object ID вызывающего, а маскирование GitHub действует только на логи, не на файлы. Комментарий даёт ссылку на маскированный лог; шаг «Fail if what-if failed» делает проверку красной.</li>
             <li><strong>Bicep закреплён</strong> (<code>v0.50.24</code>): в образе runner'а 0.49.2, а платформенному шаблону нужны типы budgets <code>2026-06-01</code>.</li>
           </ul>
         </div>
@@ -1210,8 +1238,8 @@ resource readers 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
       <div class="step" id="step-b2">
         <h3>Шаг B2. App Configuration</h3>
         <p class="goal">Цель: хранилище настроек без ключей доступа: одна настройка и одна ссылка на Key Vault.</p>
-        <p>Сначала портал: мастер App Configuration (не создавать) — <em>Pricing tier</em> (Free / Developer / Standard / Premium), <em>Access keys</em>, <em>Azure Resource Manager Authentication Mode</em> (Local / Pass-through).</p>
-        <p>Код: <code>infra/modules/appconfig.bicep</code>, подключение в <code>infra/workload/main.bicep</code>. До него — PR в платформу: App Configuration Data Owner для CI-identity (см. ниже).</p>
+        <p>Сначала портал: мастер App Configuration (не создавать) — <em>Pricing tier</em>, <em>Access keys</em>, <em>Azure Resource Manager Authentication Mode</em> (Local / Pass-through).</p>
+        <p>Хранилище и роли — инфраструктура (<code>infra/modules/appconfig.bicep</code>); ключи — данные (<code>scripts/appconfig-sync.sh</code>, его вызывает <code>infra-deploy.sh</code> после стека, то есть и <code>cd.yml</code>, и локальный деплой).</p>
         <pre><code class="language-ini">// infra/modules/appconfig.bicep (fragment)
 resource store 'Microsoft.AppConfiguration/configurationStores@2024-06-01' = {   // newest non-preview
   name: name                               // appcs-sp-dev-gwc-&lt;unique&gt;
@@ -1220,38 +1248,24 @@ resource store 'Microsoft.AppConfiguration/configurationStores@2024-06-01' = {  
   sku: { name: sku }                       // free; prod may need developer (free stores are limited)
   properties: {
     disableLocalAuth: true                 // no access keys: Entra ID + RBAC only
-    dataPlaneProxy: {
-      authenticationMode: 'Pass-through'   // ARM writes key-values AS THE CALLER
-      privateLinkDelegation: 'Disabled'
-    }
+    dataPlaneProxy: { authenticationMode: 'Pass-through', privateLinkDelegation: 'Disabled' }
   }
 }
-
-resource values 'Microsoft.AppConfiguration/configurationStores/keyValues@2024-06-01' = [
-  for kv in keyValues: {
-    parent: store
-    name: kv.key                           // 'Web:Greeting' — ':' is the section separator
-    properties: { value: kv.value, contentType: kv.?contentType ?? '' }
-  }
-]
-// + App Configuration Data Reader for id-web, Data Owner for the developer (dev only)
-
-// infra/workload/main.bicep (fragment)
-var keyVaultUri = 'https://${keyVaultName}${environment().suffixes.keyvaultDns}/'   // known before deployment
-keyValues: [
-  { key: 'Web:Greeting', value: 'StudioPass скоро откроется (${environmentName})' }
-  {
-    key: 'Web:DemoSecret'                  // a Key Vault reference: a pointer, not the value
-    value: '{"uri":"${keyVaultUri}secrets/demo-secret"}'
-    contentType: 'application/vnd.microsoft.appconfig.keyvaultref+json;charset=utf-8'
-  }
-]</code></pre>
-        <div class="callout why"><strong>Почему так</strong>
+// + App Configuration Data Reader for id-web, Data Owner for the developer (dev only);
+//   reader identities passed by NAME and resolved with `existing` (see A8: what-if short-circuit)</code></pre>
+        <pre><code class="language-bash"># scripts/appconfig-sync.sh (core)
+ENDPOINT=$(az stack group show -n studiopass-workload -g "$RG" --query outputs.appConfigEndpoint.value -o tsv)
+az appconfig kv set --endpoint "$ENDPOINT" --auth-mode login --yes \
+  --key "Web:Greeting" --value "StudioPass скоро откроется ($ENV)"
+az appconfig kv set-keyvault --endpoint "$ENDPOINT" --auth-mode login --yes \
+  --key "Web:DemoSecret" --secret-identifier "${VAULT_URI}secrets/demo-secret"   # a reference, not the value</code></pre>
+        <div class="callout why"><strong>Почему ключи не в Bicep</strong>
           <ul>
-            <li><strong>Настройки как код требуют прав на данные.</strong> С <code>disableLocalAuth: true</code> ARM пишет ключи только в режиме <em>Pass-through</em> — от имени того, кто деплоит. Значит, pipeline нужна роль <em>App Configuration Data Owner</em>. Себе её CI выдать не может (запрет из A6) — её выдаёт платформа, на группу окружения (хранилище принадлежит workload-стеку и может пересоздаваться). Отсюда отдельный платформенный PR перед этим шагом.</li>
-            <li><strong>Ссылка на Key Vault, а не значение</strong>: App Configuration хранит только URI секрета; секрет читает само приложение своей identity (у <code>id-web</code> — Secrets User на хранилище из B1). Ссылка без версии — значит, всегда последняя версия секрета.</li>
-            <li><strong>URI хранилища — из переменной</strong>, а не из <code>keyVault.outputs.uri</code>: тогда what-if показывает настоящее значение, а не <code>reference(...)</code>.</li>
-            <li><strong>Free</strong>: 1000 запросов в день, без SLA и без soft delete. Лимит бесплатных хранилищ на подписку документация называет по-разному (1 или 3 на регион) — проверим, когда создадим prod; запасной вариант — <code>appConfigSku = 'developer'</code> в <code>prod.bicepparam</code>.</li>
+            <li>С <code>disableLocalAuth: true</code> ARM пишет ключи только в режиме <em>Pass-through</em> — от имени того, кто деплоит. Тогда <strong>what-if в каждом PR читает ключи от имени plan-identity</strong>, а чтение ключей — <em>dataAction</em> (<code>configurationStores/keyValues/read</code>), которой нет в <code>*/read</code>. Мы попробовали добавить её в custom role — и упёрлись в долгое применение изменения роли. Проще и чище: хранилище — в стеке, ключи — скриптом через data plane.</li>
+            <li>Деплой ключей делает <strong>pipeline-identity</strong>: платформа выдала ей App Configuration Data Owner на группу окружения (сама себе выдать не может — запрет из A6). Скрипт повторяет попытку: новое назначение роли применяется несколько минут.</li>
+            <li><strong>Цена</strong>: ключи не видны в what-if PR. Для конфигурации это обычная практика — её меняют чаще, чем инфраструктуру, и часто отдельным процессом.</li>
+            <li><strong>Ссылка на Key Vault без версии</strong> — значит, всегда последняя версия секрета; секрет читает само приложение своей identity.</li>
+            <li><strong>Free</strong>: 1000 запросов в день, без SLA и soft delete; лимит бесплатных хранилищ на подписку документация называет по-разному (1 или 3 на регион) — проверим на prod; запасной вариант — <code>appConfigSku = 'developer'</code>.</li>
           </ul>
         </div>
         <p class="check">В портале <em>Configuration explorer</em> (аутентификация через Entra ID) — оба ключа; у <code>Web:DemoSecret</code> тип «Key Vault reference».</p>

@@ -23,7 +23,7 @@
   - ✅ **A9** — `.github/workflows/cd.yml`: merge → dev; Run workflow → `dev|prod` × `deploy|destroy`, prod с approval и deny settings (исключение — prod-identity, `AZURE_PRINCIPAL_ID`). Проверено: dev после merge, prod после Approve. Находка: удаление группы целиком обходит deny assignments (ограничение stacks); платформа восстановлена повторным деплоем.
   - ✅ **Часть A закончена** — тег `lesson-01a`.
   - ✅ **B1** — `id-studiopass-web-dev-gwc-01` + `kv-sp-dev-gwc-nsy6ed` (RBAC, 7 дней soft delete, без purge protection), роли на хранилище: Secrets User для id-web, Secrets Officer для разработчика (только dev; secret `DEVELOPER_PRINCIPAL_ID`). `demo-secret` положен руками.
-  - ⏭️ **B2 — в процессе**: платформа выдала CI-identity App Configuration Data Owner (PR №6, задеплоено). `appcs-sp-dev-gwc-nsy6ed` (Free, без ключей доступа, Pass-through), ключи `Web:Greeting` и `Web:DemoSecret` (ссылка на Key Vault), Data Reader для id-web, Data Owner для разработчика. Проверить после merge: Configuration explorer в портале; следующий PR покажет, хватит ли plan-identity прав для what-if ключей (Pass-through читает от имени вызывающего).
+  - ⏭️ **B2 — в процессе (PR №7)**: `appcs-sp-dev-gwc-nsy6ed` (Free, без ключей доступа), роли Data Reader для id-web и Data Owner для разработчика; ключи `Web:Greeting` и `Web:DemoSecret` (ссылка на Key Vault) пишет `scripts/appconfig-sync.sh` из `infra-deploy.sh`. Платформа: CI-identity имеют App Configuration Data Owner (PR №6); dataAction для what-if (PR №8) откатывается в PR №7 — после merge задеплоить платформу.
   - Не проверено: ветка `destroy` в `cd.yml` через pipeline (по желанию: Run workflow → `dev` + `destroy`, следующий merge вернёт dev).
 
 ## Принятые решения
@@ -46,6 +46,7 @@
 ## Что держать в голове
 
 - **MFA**: изменения через ARM требуют входа с MFA. При `AADSTS50076` — повторить `az login` с параметрами из сообщения; после входа при «No subscription found» — `az account set --subscription "Azure subscription 1"`.
+- **Размер шага**: с 2026-12-17 — большие шаги, один PR на шаг урока, остановки только где нужен человек (merge, деплой платформы, портал).
 - **Прямой push в `main` запрещён** (ruleset с шага A7, без исключений): ветка → `gh pr create` → merge (squash). Ветки: `lesson-NN/<что>`.
 - **Allowed locations**: во всей подписке можно создавать только в `germanywestcentral`. Новый регион — строка в `allowedLocations` (`infra/platform/main.bicep`) и `scripts/platform-deploy.sh deploy`.
 - **Contributor не умеет deny settings** → удостоверению CI для prod нужна ещё роль Azure Deployment Stack Owner.

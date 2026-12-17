@@ -41,8 +41,6 @@ module monitoring '../modules/monitoring.bicep' = {
 
 var webIdentityName = 'id-studiopass-web-${suffix}'
 var keyVaultName = 'kv-sp-${environmentName}-${regionCode}-${unique}'
-// Known before deployment (unlike keyVault.outputs.uri), so what-if shows the real value.
-var keyVaultUri = 'https://${keyVaultName}${environment().suffixes.keyvaultDns}/'
 
 module webIdentity '../modules/user-identity.bicep' = {
   name: 'web-identity'
@@ -73,15 +71,6 @@ module appConfig '../modules/appconfig.bicep' = {
     location: location
     tags: tags
     sku: appConfigSku
-    keyValues: [
-      { key: 'Web:Greeting', value: 'StudioPass скоро откроется (${environmentName})' }
-      {
-        // A Key Vault reference: the value is a pointer, the app reads the secret with its own identity.
-        key: 'Web:DemoSecret'
-        value: '{"uri":"${keyVaultUri}secrets/demo-secret"}'
-        contentType: 'application/vnd.microsoft.appconfig.keyvaultref+json;charset=utf-8'
-      }
-    ]
     readerIdentityNames: [webIdentityName]
     developerPrincipalId: developerPrincipalId
   }
@@ -92,4 +81,5 @@ output appInsightsId string = monitoring.outputs.appInsightsId
 output webIdentityClientId string = webIdentity.outputs.clientId
 output keyVaultName string = keyVault.outputs.name
 output keyVaultUri string = keyVault.outputs.uri
+output appConfigName string = appConfig.outputs.name
 output appConfigEndpoint string = appConfig.outputs.endpoint

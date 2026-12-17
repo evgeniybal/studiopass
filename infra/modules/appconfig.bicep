@@ -1,5 +1,6 @@
 // App Configuration: settings and feature flags in one place, read with Entra ID only.
 // Secrets stay in Key Vault; App Configuration holds references to them.
+// The store and its access are infrastructure (this file); its key-values are data (scripts/appconfig-sync.sh).
 
 @description('Store name: globally unique, 5-50 characters.')
 @minLength(5)
@@ -15,9 +16,6 @@ param tags object
 @description('free: 1000 requests/day, no SLA, limited number per subscription; developer/standard: paid.')
 @allowed(['free', 'developer', 'standard'])
 param sku string = 'free'
-
-@description('Key-values: [{ key, value, contentType? }].')
-param keyValues array
 
 @description('Names of user-assigned identities in this resource group that get the reader role.')
 // Names, not principal IDs: a module parameter computed from another module's output is unknown to
@@ -40,8 +38,10 @@ resource store 'Microsoft.AppConfiguration/configurationStores@2024-06-01' = {
   sku: { name: sku }
   properties: {
     disableLocalAuth: true // no access keys: Entra ID + RBAC only, like everything else
-    // With access keys disabled, ARM can write key-values only in Pass-through mode: as the caller,
-    // who needs a data-plane role. The pipeline identities get App Configuration Data Owner from the platform.
+    // Key-values are NOT deployed by this template: scripts/appconfig-sync.sh writes them after the stack
+    // (data plane, as the pipeline identity, which has App Configuration Data Owner from the platform).
+    // In a template they would need Pass-through, and then what-if in every PR reads them as the PR
+    // identity: a data-plane permission that identity should not need.
     dataPlaneProxy: {
       authenticationMode: 'Pass-through'
       privateLinkDelegation: 'Disabled'
@@ -49,18 +49,6 @@ resource store 'Microsoft.AppConfiguration/configurationStores@2024-06-01' = {
     // Soft delete and purge protection exist only from the standard tier.
   }
 }
-
-// Key names contain ':' (hierarchy, like appsettings.json sections); ARM accepts it in the resource name.
-resource values 'Microsoft.AppConfiguration/configurationStores/keyValues@2024-06-01' = [
-  for kv in keyValues: {
-    parent: store
-    name: kv.key
-    properties: {
-      value: kv.value
-      contentType: kv.?contentType ?? ''
-    }
-  }
-]
 
 resource readerIdentities 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = [
   for identityName in readerIdentityNames: {
