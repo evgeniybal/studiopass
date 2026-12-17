@@ -602,55 +602,57 @@ dotnet run --project src/StudioPass.AppHost   # opens the Aspire dashboard</code
 bicepconfig.json
 scripts/
   platform-deploy.sh   # az stack sub create ...</code></pre>
+        <p>Полный код — в репозитории: <code>infra/platform/main.bicep</code>, <code>infra/platform/main.bicepparam</code>, <code>scripts/platform-deploy.sh</code>, <code>bicepconfig.json</code>. Ключевые фрагменты:</p>
         <pre><code class="language-ini">// infra/platform/main.bicep (fragment)
 targetScope = 'subscription'
 
-param location string = 'germanywestcentral'
-param regionCode string = 'gwc'
-param environments array = ['dev', 'prod']
-param githubRepo string = 'evgeniybal/studiopass'
 @secure()
-param budgetContactEmail string   // not in git: readEnvironmentVariable() in main.bicepparam
+param budgetContactEmail string   // not in git: readEnvironmentVariable('BUDGET_CONTACT_EMAIL') in main.bicepparam
 
-var baseTags = {
-  workload: 'studiopass'
-  owner: 'evgeniybal'
-  costCenter: 'learning'
-  managedBy: 'bicep'
-  repo: 'github.com/${githubRepo}'
-}
+resource envGroups 'Microsoft.Resources/resourceGroups@2025-04-01' = [
+  for env in environments: {
+    name: 'rg-studiopass-${env}-${regionCode}-01'
+    location: location
+    tags: union(baseTags, { environment: env })
+  }
+]
 
-resource envGroups 'Microsoft.Resources/resourceGroups@2024-03-01' = [for env in environments: {
-  name: 'rg-studiopass-${env}-${regionCode}-01'
-  location: location
-  tags: union(baseTags, { environment: env })
-}]
+var budgetAlerts = [
+  { key: 'actual_50', threshold: 50, type: 'Actual' }
+  { key: 'actual_80', threshold: 80, type: 'Actual' }
+  { key: 'actual_100', threshold: 100, type: 'Actual' }
+  { key: 'forecasted_100', threshold: 100, type: 'Forecasted' }
+]
 
-resource platformGroup 'Microsoft.Resources/resourceGroups@2024-03-01' = {
-  name: 'rg-studiopass-platform-${regionCode}-01'   // CI identities live here
-  location: location
-  tags: union(baseTags, { environment: 'platform' })
-}
-
-resource budget 'Microsoft.Consumption/budgets@2023-11-01' = {   // API version: check
-  name: 'budget-studiopass'          // same name as in lesson 0: the stack adopts it
+// Same name and notification keys as in lesson 0: the stack adopts the budget without changes.
+resource budget 'Microsoft.Consumption/budgets@2026-06-01' = {
+  name: 'budget-studiopass'
   properties: {
     category: 'Cost'
-    amount: 30
+    amount: budgetAmount
     timeGrain: 'Monthly'
-    timePeriod: { startDate: '2026-12-01' }
-    notifications: { /* actual 50/80/100, forecasted 100 — as in lesson 0 */ }
+    timePeriod: { startDate: budgetStartDate, endDate: budgetEndDate }   // not dateTimeAdd(..., 'P10Y')
+    notifications: toObject(budgetAlerts, a => a.key, a => {
+      enabled: true
+      operator: 'GreaterThan'
+      threshold: a.threshold
+      thresholdType: a.type
+      contactEmails: [budgetContactEmail]
+    })
   }
 }</code></pre>
-        <pre><code class="language-bash"># scripts/platform-deploy.sh (core)
-az stack sub create \
-  --name studiopass-platform \
-  --location germanywestcentral \
-  --template-file infra/platform/main.bicep \
-  --parameters infra/platform/main.bicepparam \
-  --action-on-unmanage detachAll \
-  --deny-settings-mode none \
-  --yes</code></pre>
+        <pre><code class="language-bash">export BUDGET_CONTACT_EMAIL='you@example.com'
+scripts/platform-deploy.sh whatif    # lint + az deployment sub what-if (preview only)
+scripts/platform-deploy.sh deploy    # az stack sub create ... --action-on-unmanage detachAll --deny-settings-mode none</code></pre>
+        <div class="callout warn"><strong>Что выяснилось на практике</strong>
+          <ul>
+            <li><strong>What-if для стеков в az CLI 2.89 нет</strong> (есть <code>create / validate / show / delete / export</code>). Предпросмотр — <code>az deployment sub what-if</code> тем же шаблоном.</li>
+            <li><strong>Bicep 0.49 не знает схему budgets новее 2024-08-01</strong> (предупреждение BCP081), а линтер требует версию не старше 730 дней. Решение — <code>az bicep upgrade</code> (0.50.24): в нём есть типы для <code>2026-06-01</code>.</li>
+            <li><strong><code>dateTimeAdd('2026-12-01', 'P10Y')</code> даёт 2036-11-28</strong>: ARM считает год как 365 дней. Дату окончания задаём явно. Нашёл это what-if — вот зачем его смотреть.</li>
+            <li><strong>Шум what-if</strong>: <code>@secure()</code>-параметр показывается как выражение <code>[parameters('budgetContactEmail')]</code>, а <code>2026-12-01</code> vs <code>2026-12-01T00:00:00Z</code> — как изменение. Реального изменения нет.</li>
+            <li><strong>BCP247</strong>: в лямбде (<code>map</code>) нельзя индексировать массив ресурсов — для выходов используй <code>[for (env, i) in environments: envGroups[i].name]</code>.</li>
+          </ul>
+        </div>
         <p>Старую ручную группу <code>rg-studiopass-dev</code> удаляем (<code>az group delete -n rg-studiopass-dev</code>): она пустая, а имя не по CAF.</p>
         <p class="check">Портал → <strong>Subscriptions → Deployment stacks</strong> (или <code>az stack sub show -n studiopass-platform</code>): в managed resources три группы и бюджет; у групп все теги.</p>
       </div>

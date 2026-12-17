@@ -1,20 +1,21 @@
 # StudioPass — где мы остановились
 
-Обновлено: 2026-12-16.
+Обновлено: 2026-12-17.
 
 ## Как продолжить
 
 Открой Claude Code в репозитории и напиши:
 
-> Прочитай Continuation.md и продолжим урок 1 с шага A2.
+> Прочитай Continuation.md и продолжим урок 1 с шага A4.
 
 ## Где мы сейчас
 
 - **Урок 0 — готов** (тег `lesson-00`): регион `germanywestcentral`, 21 resource provider зарегистрирован, бюджет `budget-studiopass` 30 €/мес с 4 оповещениями (создан через `az rest`, в уроке 1 станет кодом).
 - **Урок 1 — в процессе**: [docs/lessons/lesson-01.html](docs/lessons/lesson-01.html). Урок в двух частях: **A** — платформа и pipeline, **B** — первый сервис.
   - ✅ **A1** — каркас решения: `StudioPass.slnx`, Aspire 17 AppHost (`AddDotnetProject`), ServiceDefaults, Web, `Directory.Build.props`, `.gitignore`.
-  - ⏭️ **A2 — следующий**: в портале руками создать Log Analytics + Application Insights, посмотреть настройки и Export template, удалить. Бесплатно.
-  - Дальше: **A3** — платформенный стек (`infra/platform/main.bicep`, `az stack sub create`): группы `rg-studiopass-{dev,prod,platform}-gwc-01`, бюджет как код; старую ручную `rg-studiopass-dev` удалить.
+  - ✅ **A2** — Log Analytics + Application Insights руками в портале, удалены.
+  - ✅ **A3** — платформенный стек `studiopass-platform` (`scripts/platform-deploy.sh whatif|deploy`, нужен `BUDGET_CONTACT_EMAIL`): группы `rg-studiopass-{dev,prod,platform}-gwc-01`, бюджет взят под управление; старая `rg-studiopass-dev` удалена.
+  - ⏭️ **A4 — следующий**: Azure Policy в `infra/platform/policy.bicep` (обязательные теги на группах, allowed locations, аудит Key Vault RBAC и shared key у Storage).
 
 ## Принятые решения
 
@@ -39,13 +40,13 @@
 - **После шага A7** (ruleset на `main`) прямой push в `main` запрещён: только ветка → pull request → зелёный CI → merge.
 - **Политика «Allowed locations» (шаг A4)** заблокирует новые ресурсы вне `germanywestcentral` во всей подписке, в том числе рядом с `rg-eventgrid-demo` (`westus3`). Решить в A4: добавить регион, exemption или оставить.
 - **Contributor не умеет deny settings** → удостоверению CI для prod нужна ещё роль Azure Deployment Stack Owner.
+- **Bicep CLI 0.50.24+** (`az bicep upgrade`): в 0.49 нет типов budgets `2026-06-01`, а линтер (`bicepconfig.json`) не пропускает версии API старше 730 дней.
 - **Aspire 17**: проект регистрируется через `AddDotnetProject(...)`, не `AddProject<Projects.X>`.
 - **Node.js** v25 (не LTS) — поставить LTS до появления фронтенда.
 
 ## Открытые вопросы (решим по ходу урока 1)
 
-- Точная команда what-if для стеков в текущей версии Azure CLI.
-- Минимальные права plan-identity для stack what-if.
+- Минимальные права plan-identity для what-if (в az CLI 2.89 у стеков what-if нет — используем `az deployment group what-if`).
 - Лимит бесплатных App Configuration на подписку (1 или 3): если prod не создастся — Developer tier.
 - `az webapp deploy` при отключённой basic-аутентификации — проверить, что идёт по токену Entra ID.
 - Пометки «(проверить)» в уроке: интервал обновления Key Vault references, версии API в Bicep.
