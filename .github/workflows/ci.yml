@@ -71,6 +71,8 @@ jobs:
     # (::add-mask:: would be too late: the step header prints the value before the mask applies.)
     env:
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }} # appears in what-if as a vault property
+      DEVELOPER_PRINCIPAL_ID: ${{ secrets.DEVELOPER_PRINCIPAL_ID }} # dev.bicepparam; same value as locally
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -85,12 +87,14 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      # Logs mask the subscription ID, PR comments do not: replace it before it gets there.
+      # Logs mask secrets, PR comments do not: replace every secret ID before it gets there.
       - name: What-if
         run: |
-          scripts/infra-whatif.sh dev 2>&1 \
-            | sed -e 's/\x1b\[[0-9;]*m//g' -e "s/${AZURE_SUBSCRIPTION_ID}/<subscription>/g" \
-            | tee whatif.txt
+          redact=(-e 's/\x1b\[[0-9;]*m//g')
+          for pair in "subscription=$AZURE_SUBSCRIPTION_ID" "tenant=$AZURE_TENANT_ID" "developer=$DEVELOPER_PRINCIPAL_ID"; do
+            [ -n "${pair#*=}" ] && redact+=(-e "s/${pair#*=}/<${pair%%=*}>/g")
+          done
+          scripts/infra-whatif.sh dev 2>&1 | sed "${redact[@]}" | tee whatif.txt
 
       - name: Comment on the pull request
         env:

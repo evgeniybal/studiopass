@@ -51,6 +51,8 @@ setup_environment prod "[{\"type\": \"User\", \"id\": $REVIEWER_ID}]"
 # Tenant and subscription are secrets anyway: the repo is public, and GitHub masks secrets in all logs.
 gh secret set AZURE_TENANT_ID --repo "$REPO" --body "$TENANT_ID"
 gh secret set AZURE_SUBSCRIPTION_ID --repo "$REPO" --body "$SUBSCRIPTION_ID"
+# The developer's object ID: dev deployments from CI give the same data roles as local ones.
+gh secret set DEVELOPER_PRINCIPAL_ID --repo "$REPO" --body "$(az ad signed-in-user show --query id -o tsv)"
 gh variable delete AZURE_TENANT_ID --repo "$REPO" 2>/dev/null || true # moved to secrets
 gh variable delete AZURE_SUBSCRIPTION_ID --repo "$REPO" 2>/dev/null || true
 gh variable set AZURE_CLIENT_ID_PLAN --repo "$REPO" --body "$PLAN_CLIENT_ID" # PR jobs run without an environment
