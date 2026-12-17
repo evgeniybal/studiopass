@@ -6,7 +6,7 @@
 
 Открой Claude Code в репозитории и напиши:
 
-> Прочитай Continuation.md и продолжим урок 1 с шага A5.
+> Прочитай Continuation.md и продолжим урок 1 с шага A6.
 
 ## Где мы сейчас
 
@@ -16,7 +16,8 @@
   - ✅ **A2** — Log Analytics + Application Insights руками в портале, удалены.
   - ✅ **A3** — платформенный стек `studiopass-platform` (`scripts/platform-deploy.sh whatif|deploy`, нужен `BUDGET_CONTACT_EMAIL`): группы `rg-studiopass-{dev,prod,platform}-gwc-01`, бюджет взят под управление; старая `rg-studiopass-dev` удалена.
   - ✅ **A4** — Azure Policy (`infra/platform/policy.bicep`, тот же стек): 5 тегов на группах (Deny), allowed locations для ресурсов и групп — только `germanywestcentral` (Deny), Key Vault RBAC и Storage shared key (Audit). Проверено: `az group create` без тегов и в `westus3` падает.
-  - ⏭️ **A5 — следующий**: workload-стек в `rg-studiopass-dev-gwc-01` — модуль `monitoring.bicep` (Log Analytics + App Insights), `env/dev.bicepparam`, скрипты `infra-whatif.sh`, `infra-deploy.sh`, `infra-destroy.sh`.
+  - ✅ **A5** — workload-стек `studiopass-workload` в `rg-studiopass-dev-gwc-01`: `infra/modules/monitoring.bicep` (`log-` + `appi-studiopass-dev-gwc-01`), `infra/workload/env/{dev,prod}.bicepparam`, `scripts/infra-{whatif,deploy,destroy}.sh`. Цикл deploy → destroy → deploy проверен (workspace восстанавливается из soft-delete).
+  - ⏭️ **A6 — следующий**: удостоверения CI в `rg-studiopass-platform-gwc-01` — `infra/platform/ci-identity.bicep` (3 user-assigned MI: plan/dev/prod, federated credentials на GitHub), роли на группы окружений (Contributor + RBAC Administrator с условием; prod — ещё Deployment Stack Owner).
 
 ## Принятые решения
 
@@ -54,7 +55,7 @@
 
 ## Стоимость сейчас
 
-0 €. Первый платный ресурс — App Service Plan B1 (≈ 12–14 €/мес) в шаге B3. Prod на время проверки удваивает расходы.
+0 € (Log Analytics + App Insights в dev — в пределах бесплатных 5 ГБ/мес, лимит приёма 1 ГБ/день). Первый платный ресурс — App Service Plan B1 (≈ 12–14 €/мес) в шаге B3. Prod на время проверки удваивает расходы.
 
 ## Вне StudioPass в подписке
 

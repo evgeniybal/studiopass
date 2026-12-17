@@ -711,11 +711,12 @@ az group create -n rg-policy-test -l westus3 --tags workload=x environment=x own
   workload/
     main.bicep                 # targetScope = 'resourceGroup'
     env/
-      dev.bicepparam           # environmentName = 'dev', developerPrincipalId = readEnvironmentVariable(...)
-      prod.bicepparam          # environmentName = 'prod', no developer access
+      dev.bicepparam           # environmentName = 'dev'
+      prod.bicepparam          # environmentName = 'prod', logDailyQuotaGb = 2
   modules/
     monitoring.bicep           # Log Analytics + Application Insights
 scripts/
+  _env.sh                      # sourced: validates dev|prod, sets RG / STACK / TEMPLATE / PARAMS
   infra-whatif.sh  infra-deploy.sh  infra-destroy.sh   # argument: dev | prod</code></pre>
         <pre><code class="language-ini">// infra/workload/main.bicep (fragment)
 targetScope = 'resourceGroup'
@@ -724,30 +725,56 @@ targetScope = 'resourceGroup'
 param environmentName string
 param location string = resourceGroup().location
 param regionCode string = 'gwc'
+param logDailyQuotaGb int = 1
 
-var tags = union(resourceGroup().tags, { managedBy: 'bicep' })   // inherit platform tags
-var name = '${environmentName}-${regionCode}'                      // e.g. dev-gwc
-var unique = take(uniqueString(subscription().id, environmentName), 4)
+var tags = resourceGroup().tags                       // the platform layer owns the tags
+var suffix = '${environmentName}-${regionCode}-01'    // dev-gwc-01
 
 module monitoring '../modules/monitoring.bicep' = {
+  name: 'monitoring'
   params: {
     location: location
     tags: tags
-    logName: 'log-studiopass-${name}-01'
-    appiName: 'appi-studiopass-${name}-01'
+    logName: 'log-studiopass-${suffix}'
+    appiName: 'appi-studiopass-${suffix}'
+    dailyQuotaGb: logDailyQuotaGb
   }
 }</code></pre>
-        <pre><code class="language-bash"># scripts/infra-deploy.sh (core)
-ENV=$1; RG="rg-studiopass-${ENV}-gwc-01"
-DENY=none; [ "$ENV" = prod ] &amp;&amp; DENY=denyWriteAndDelete
-az stack group create --name studiopass-workload --resource-group "$RG" \
-  --template-file infra/workload/main.bicep --parameters "infra/workload/env/${ENV}.bicepparam" \
-  --action-on-unmanage deleteAll --deny-settings-mode "$DENY" ${EXCLUDED:+--deny-settings-excluded-principals "$EXCLUDED"} --yes
+        <pre><code class="language-ini">// infra/modules/monitoring.bicep (fragment)
+resource workspace 'Microsoft.OperationalInsights/workspaces@2026-03-01' = {
+  name: logName
+  location: location
+  tags: tags
+  properties: {
+    sku: { name: 'PerGB2018' }
+    retentionInDays: retentionInDays                    // 30: included in the ingestion price
+    workspaceCapping: { dailyQuotaGb: dailyQuotaGb }    // a fuse for the budget, not a saving
+  }
+}
 
-# scripts/infra-destroy.sh (core)
-az stack group delete --name studiopass-workload --resource-group "$RG" --action-on-unmanage deleteAll --yes
-# + purge soft-deleted Key Vaults of this environment (appears in part B)</code></pre>
-        <p><code>infra-whatif.sh</code> — предпросмотр изменений стека (команда what-if для стеков — сверить с <code>az stack --help</code> текущей версии CLI; запасной вариант — <code>az deployment group what-if</code> тем же шаблоном).</p>
+resource appInsights 'Microsoft.Insights/components@2020-02-02' = {   // newest non-preview version
+  name: appiName
+  location: location
+  tags: tags
+  kind: 'web'
+  properties: {
+    Application_Type: 'web'
+    WorkspaceResourceId: workspace.id    // workspace-based: telemetry lands in AppRequests, AppTraces, ...
+    IngestionMode: 'LogAnalytics'
+    DisableLocalAuth: false              // true in part B, once app identities can send with Entra ID
+  }
+}</code></pre>
+        <pre><code class="language-bash">scripts/infra-whatif.sh dev     # lint + az deployment group what-if (read-only)
+scripts/infra-deploy.sh dev     # az stack group create ... --action-on-unmanage deleteAll; prod: denyWriteAndDelete
+scripts/infra-destroy.sh dev    # az stack group delete ... --action-on-unmanage deleteAll; the group stays</code></pre>
+        <div class="callout warn"><strong>Что выяснилось на практике</strong>
+          <ul>
+            <li><strong>What-if не видит удалений стека.</strong> <code>az deployment group what-if</code> сравнивает шаблон с Azure и ничего не знает о стеке: ресурс, убранный из шаблона, what-if не покажет, а <code>deleteAll</code> удалит. Пока в CLI нет what-if для стеков, смотри managed resources стека.</li>
+            <li><strong>Log Analytics soft-delete (14 дней).</strong> Повторный deploy с тем же именем в той же группе <em>восстанавливает</em> старый workspace с данными: <code>createdDate</code> остаётся прежним, <code>customerId</code> тот же, а в Activity log это всё равно «Create Workspace». Удалить сразу и навсегда — <code>az monitor log-analytics workspace delete --force</code>.</li>
+            <li><strong>Группа не удаляется</strong> при <code>deleteAll</code>: в managed resources стека только то, что он сам задеплоил, а группу создал платформенный стек.</li>
+            <li><strong>Вывод</strong> <code>az stack group create</code> — сотня строк JSON; в скрипте он сжат до одной строки через <code>--query ... --output table</code>.</li>
+          </ul>
+        </div>
         <p class="check"><code>scripts/infra-deploy.sh dev</code> создаёт <code>log-</code> и <code>appi-</code> с тегами; <code>scripts/infra-destroy.sh dev</code> их удаляет, группа остаётся; повторный deploy восстанавливает.</p>
       </div>
 
