@@ -661,29 +661,43 @@ scripts/platform-deploy.sh deploy    # az stack sub create ... --action-on-unman
         <h3>Шаг A4. Платформа: Azure Policy</h3>
         <p class="goal">Цель: ресурс без тегов или в чужом регионе не создаётся.</p>
         <p>Сначала портал: <strong>Policy → Definitions</strong>, найди «Require a tag on resource groups», открой JSON — увидишь <code>if</code>/<code>then</code> и эффект. Потом в Bicep:</p>
+        <p>Полный код — <code>infra/platform/policy.bicep</code>, подключён модулем в <code>infra/platform/main.bicep</code> и деплоится тем же стеком <code>studiopass-platform</code>. Фрагмент:</p>
         <pre><code class="language-ini">// infra/platform/policy.bicep (fragment, targetScope = 'subscription')
-var requiredTags = ['workload', 'environment', 'owner', 'costCenter', 'managedBy']
-
-resource requireRgTag 'Microsoft.Authorization/policyAssignments@2024-04-01' = [for tag in requiredTags: {
-  name: 'require-rg-tag-${tag}'
-  properties: {
-    displayName: 'StudioPass: require tag ${tag} on resource groups'
-    policyDefinitionId: tenantResourceId('Microsoft.Authorization/policyDefinitions',
-      '96670d01-0a4d-4649-9c89-2d3abc0a5025')   // Require a tag on resource groups (Deny)
-    parameters: { tagName: { value: tag } }
+resource requireRgTag 'Microsoft.Authorization/policyAssignments@2026-07-01' = [
+  for tag in requiredTags: {
+    name: 'require-rg-tag-${tag}'
+    properties: {
+      displayName: 'StudioPass: require tag "${tag}" on resource groups'
+      policyDefinitionId: tenantResourceId(builtIn, definitions.requireRgTag)   // effect is always Deny
+      parameters: { tagName: { value: tag } }
+      nonComplianceMessages: [
+        { message: 'Resource groups must have the "${tag}" tag. See docs/adr/0001-infrastructure-delivery.md.' }
+      ]
+    }
   }
-}]
+]
 
-resource allowedLocations 'Microsoft.Authorization/policyAssignments@2024-04-01' = {
+resource allowedLocationsAssignment 'Microsoft.Authorization/policyAssignments@2026-07-01' = {
   name: 'allowed-locations'
   properties: {
-    displayName: 'StudioPass: allowed locations'
-    policyDefinitionId: tenantResourceId('Microsoft.Authorization/policyDefinitions',
-      'e56962a6-4747-49cd-b67b-bf8b01975c4c')   // Allowed locations (does NOT cover RGs)
-    parameters: { listOfAllowedLocations: { value: allowedLocationList } }
+    policyDefinitionId: tenantResourceId(builtIn, definitions.allowedLocations)   // skips 'global' and RGs
+    parameters: {
+      listOfAllowedLocations: { value: allowedLocations }   // main.bicep: [location]
+      effect: { value: 'Deny' }                             // the built-in now has an effect parameter
+    }
+    nonComplianceMessages: [ { message: 'Resources may only be created in: ${join(allowedLocations, ', ')}.' } ]
   }
 }
-// + 'Allowed locations for resource groups' (e765b5de-...), Key Vault RBAC (Audit), Storage shared key (Audit)</code></pre>
+// + allowed-rg-locations (Deny), audit-kv-rbac (Audit), audit-storage-shared-key (Audit)</code></pre>
+        <div class="callout why"><strong>Почему так</strong>
+          <ul>
+            <li><strong><code>nonComplianceMessages</code></strong> — текст, который увидит человек в ошибке вместо голого <code>RequestDisallowedByPolicy</code>.</li>
+            <li><strong>Аудит, а не запрет</strong> для Key Vault и Storage: нарушения видны в Compliance, но ручные эксперименты в портале не блокируются.</li>
+            <li><strong>Новый регион</strong> (например, для модели в уроке по AI) — одна строка в <code>allowedLocations</code> через PR, а не исключение руками.</li>
+            <li><strong>DELETE политика не оценивает</strong>: удалить ресурс в чужом регионе можно всегда.</li>
+            <li>Чужие ресурсы в других регионах (в учебной подписке — старая группа <code>rg-eventgrid-demo</code> в <code>westus3</code>) после назначения становятся non-compliant и <em>не изменяемыми</em>. Варианты: удалить, добавить регион или оформить <code>policyExemption</code> со сроком. Мы удалили.</li>
+          </ul>
+        </div>
         <pre><code class="language-bash"># Prove the policy works: this must fail with RequestDisallowedByPolicy
 az group create -n rg-policy-test -l germanywestcentral
 az group create -n rg-policy-test -l westus3 --tags workload=x environment=x owner=x costCenter=x managedBy=x</code></pre>

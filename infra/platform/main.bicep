@@ -8,6 +8,9 @@ param location string = 'germanywestcentral'
 @description('Short region code used in CAF names.')
 param regionCode string = 'gwc'
 
+@description('Regions allowed by Azure Policy. Add one here before using it.')
+param allowedLocations array = [location]
+
 @description('Workload environments that get their own resource group.')
 param environments array = ['dev', 'prod']
 
@@ -80,6 +83,14 @@ resource budget 'Microsoft.Consumption/budgets@2026-06-01' = {
       thresholdType: a.type
       contactEmails: [budgetContactEmail]
     })
+  }
+}
+
+module policy 'policy.bicep' = {
+  name: 'platform-policy'
+  params: {
+    allowedLocations: allowedLocations
+    requiredTags: ['workload', 'environment', 'owner', 'costCenter', 'managedBy']
   }
 }
 

@@ -6,7 +6,7 @@
 
 Открой Claude Code в репозитории и напиши:
 
-> Прочитай Continuation.md и продолжим урок 1 с шага A4.
+> Прочитай Continuation.md и продолжим урок 1 с шага A5.
 
 ## Где мы сейчас
 
@@ -15,7 +15,8 @@
   - ✅ **A1** — каркас решения: `StudioPass.slnx`, Aspire 17 AppHost (`AddDotnetProject`), ServiceDefaults, Web, `Directory.Build.props`, `.gitignore`.
   - ✅ **A2** — Log Analytics + Application Insights руками в портале, удалены.
   - ✅ **A3** — платформенный стек `studiopass-platform` (`scripts/platform-deploy.sh whatif|deploy`, нужен `BUDGET_CONTACT_EMAIL`): группы `rg-studiopass-{dev,prod,platform}-gwc-01`, бюджет взят под управление; старая `rg-studiopass-dev` удалена.
-  - ⏭️ **A4 — следующий**: Azure Policy в `infra/platform/policy.bicep` (обязательные теги на группах, allowed locations, аудит Key Vault RBAC и shared key у Storage).
+  - ✅ **A4** — Azure Policy (`infra/platform/policy.bicep`, тот же стек): 5 тегов на группах (Deny), allowed locations для ресурсов и групп — только `germanywestcentral` (Deny), Key Vault RBAC и Storage shared key (Audit). Проверено: `az group create` без тегов и в `westus3` падает.
+  - ⏭️ **A5 — следующий**: workload-стек в `rg-studiopass-dev-gwc-01` — модуль `monitoring.bicep` (Log Analytics + App Insights), `env/dev.bicepparam`, скрипты `infra-whatif.sh`, `infra-deploy.sh`, `infra-destroy.sh`.
 
 ## Принятые решения
 
@@ -38,7 +39,7 @@
 
 - **MFA**: изменения через ARM требуют входа с MFA. При `AADSTS50076` — повторить `az login` с параметрами из сообщения; после входа при «No subscription found» — `az account set --subscription "Azure subscription 1"`.
 - **После шага A7** (ruleset на `main`) прямой push в `main` запрещён: только ветка → pull request → зелёный CI → merge.
-- **Политика «Allowed locations» (шаг A4)** заблокирует новые ресурсы вне `germanywestcentral` во всей подписке, в том числе рядом с `rg-eventgrid-demo` (`westus3`). Решить в A4: добавить регион, exemption или оставить.
+- **Allowed locations**: во всей подписке можно создавать только в `germanywestcentral`. Новый регион — строка в `allowedLocations` (`infra/platform/main.bicep`) и `scripts/platform-deploy.sh deploy`.
 - **Contributor не умеет deny settings** → удостоверению CI для prod нужна ещё роль Azure Deployment Stack Owner.
 - **Bicep CLI 0.50.24+** (`az bicep upgrade`): в 0.49 нет типов budgets `2026-06-01`, а линтер (`bicepconfig.json`) не пропускает версии API старше 730 дней.
 - **Aspire 17**: проект регистрируется через `AddDotnetProject(...)`, не `AddProject<Projects.X>`.
@@ -57,5 +58,4 @@
 
 ## Вне StudioPass в подписке
 
-- `rg-eventgrid-demo` (westus3): Function App на Consumption (Y1), Event Grid topic, App Insights — отдельный эксперимент, почти бесплатно.
-- `DefaultResourceGroup-USW3`: Log Analytics, созданный Azure автоматически для того App Insights.
+Ничего: `rg-eventgrid-demo` и `DefaultResourceGroup-USW3` удалены 2026-12-17.
