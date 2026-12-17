@@ -109,6 +109,12 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          # A re-run of an older commit must not overwrite the result for the current one.
+          current=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
+          if [ "$current" != "$HEAD_SHA" ]; then
+            echo "Not the PR head (${HEAD_SHA::7} vs ${current::7}): comment left as is."
+            exit 0
+          fi
           touch whatif.txt
           if [ "$OUTCOME" = success ]; then
             summary=$(grep -m1 '^Resource changes' whatif.txt || echo 'No resource changes.')
