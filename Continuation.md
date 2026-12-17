@@ -6,7 +6,7 @@
 
 Открой Claude Code в репозитории и напиши:
 
-> Прочитай Continuation.md и продолжим урок 1 с проверки шага A9.
+> Прочитай Continuation.md и продолжим урок 1 с части B, шаг B1.
 
 ## Где мы сейчас
 
@@ -20,7 +20,10 @@
   - ✅ **A6** — удостоверения CI в `rg-studiopass-platform-gwc-01`: `id-studiopass-github-{plan,dev,prod}` с federated credentials (immutable subject `repo:evgeniybal@13434915/studiopass@1491695776:...`), custom role «StudioPass What-If Reader» для plan, Contributor + RBAC Administrator с ABAC-условием (список ролей по окружению, prod — только ServicePrincipal, запрет на себя) для dev/prod, prod — ещё Deployment Stack Owner. Client ID — в выходах стека: `az stack sub show -n studiopass-platform --query outputs`.
   - ✅ **A7** — GitHub настроен скриптом `scripts/github-setup.sh` (идемпотентный, ID берёт из Azure): environments `dev` и `prod` (только из `main`; prod — required reviewer), секреты `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` (ради маскирования в публичных логах), переменные `AZURE_CLIENT_ID_PLAN` + `AZURE_CLIENT_ID` в каждом environment, ruleset `main` (только PR, squash, без force push и bypass). Первый PR — этот шаг.
   - ✅ **A8** — `.github/workflows/ci.yml`: `build`, `bicep`, `what-if (dev)` (комментарий в PR, `--validation-level ProviderNoRbac`) — обязательные проверки ruleset.
-  - ⏭️ **A9 — в процессе**: `.github/workflows/cd.yml` — merge → dev; Run workflow → `dev|prod` × `deploy|destroy`, prod с approval и deny settings (исключение — prod-identity, переменная `AZURE_PRINCIPAL_ID`). Проверить: prod deploy → попытка удалить ресурс в портале → prod destroy. Затем тег `lesson-01a`.
+  - ✅ **A9** — `.github/workflows/cd.yml`: merge → dev; Run workflow → `dev|prod` × `deploy|destroy`, prod с approval и deny settings (исключение — prod-identity, `AZURE_PRINCIPAL_ID`). Проверено: dev после merge, prod после Approve. Находка: удаление группы целиком обходит deny assignments (ограничение stacks); платформа восстановлена повторным деплоем.
+  - ✅ **Часть A закончена** — тег `lesson-01a`.
+  - ⏭️ **B1 — следующий**: `id-web` (user-assigned MI) и Key Vault (RBAC, без purge protection) в workload-стеке; сначала портал.
+  - Не проверено: ветка `destroy` в `cd.yml` через pipeline (по желанию: Run workflow → `dev` + `destroy`, следующий merge вернёт dev).
 
 ## Принятые решения
 
@@ -45,6 +48,7 @@
 - **Прямой push в `main` запрещён** (ruleset с шага A7, без исключений): ветка → `gh pr create` → merge (squash). Ветки: `lesson-NN/<что>`.
 - **Allowed locations**: во всей подписке можно создавать только в `germanywestcentral`. Новый регион — строка в `allowedLocations` (`infra/platform/main.bicep`) и `scripts/platform-deploy.sh deploy`.
 - **Contributor не умеет deny settings** → удостоверению CI для prod нужна ещё роль Azure Deployment Stack Owner.
+- **Удаление группы обходит deny settings.** Prod-группу не удалять руками; если удалили — `scripts/platform-deploy.sh deploy` вернёт группу и роли CI.
 - **Bicep CLI 0.50.24+** (`az bicep upgrade`): в 0.49 нет типов budgets `2026-06-01`, а линтер (`bicepconfig.json`) не пропускает версии API старше 730 дней.
 - **Aspire 17**: проект регистрируется через `AddDotnetProject(...)`, не `AddProject<Projects.X>`.
 - **Node.js** v25 (не LTS) — поставить LTS до появления фронтенда.
