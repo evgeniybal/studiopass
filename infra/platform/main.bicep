@@ -57,10 +57,14 @@ resource envGroups 'Microsoft.Resources/resourceGroups@2025-04-01' = [
 
 // CI identities (lesson 1, step A6) live here, not in the environment groups:
 // deleting an environment must not delete the identity that recreates it.
+// A variable, not platformGroup.tags: what-if cannot resolve properties of a resource from the same
+// template and would show every identity's tags as changed.
+var platformTags = union(baseTags, { environment: 'platform' })
+
 resource platformGroup 'Microsoft.Resources/resourceGroups@2025-04-01' = {
   name: 'rg-studiopass-platform-${regionCode}-01'
   location: location
-  tags: union(baseTags, { environment: 'platform' })
+  tags: platformTags
 }
 
 var budgetAlerts = [
@@ -139,7 +143,7 @@ module planIdentity 'ci-identity.bicep' = {
   params: {
     name: 'id-studiopass-github-plan'
     location: location
-    tags: platformGroup.tags
+    tags: platformTags
     subject: '${githubSubjectPrefix}:pull_request'
   }
 }
@@ -151,7 +155,7 @@ module deployIdentities 'ci-identity.bicep' = [
     params: {
       name: 'id-studiopass-github-${env}'
       location: location
-      tags: platformGroup.tags
+      tags: platformTags
       subject: '${githubSubjectPrefix}:environment:${env}' // only jobs with `environment: <env>` get in
     }
   }
