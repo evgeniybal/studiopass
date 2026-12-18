@@ -43,12 +43,13 @@ resource appInsights 'Microsoft.Insights/components@2020-02-02' = {
     Application_Type: 'web'
     WorkspaceResourceId: workspace.id // workspace-based: telemetry lands in the workspace tables (AppRequests, ...)
     IngestionMode: 'LogAnalytics'
-    // Local auth (connection string only) stays on until part B gives app identities the
-    // "Monitoring Metrics Publisher" role; then telemetry is sent with Entra ID tokens only.
-    DisableLocalAuth: false
+    // Ingestion requires an Entra ID token: the connection string alone is not enough.
+    // App identities get "Monitoring Metrics Publisher" on this component (infra/modules/web.bicep).
+    DisableLocalAuth: true
   }
 }
 
 // Ids only: the connection string is fetched where it is needed via an `existing` reference.
 output workspaceId string = workspace.id
 output appInsightsId string = appInsights.id
+output appInsightsName string = appInsights.name

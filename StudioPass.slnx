@@ -4,4 +4,7 @@
     <Project Path="src/StudioPass.ServiceDefaults/StudioPass.ServiceDefaults.csproj" />
     <Project Path="src/StudioPass.Web/StudioPass.Web.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/StudioPass.Web.Tests/StudioPass.Web.Tests.csproj" />
+  </Folder>
 </Solution>
