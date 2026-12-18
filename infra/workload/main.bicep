@@ -19,6 +19,9 @@ param logDailyQuotaGb int = 1
 @allowed(['free', 'developer', 'standard'])
 param appConfigSku string = 'free'
 
+@description('App Service plan SKU.')
+param webPlanSku string = 'B1'
+
 @description('Object ID of the developer who gets data roles. Set only in dev (ADR-0001).')
 param developerPrincipalId string = ''
 
@@ -63,16 +66,35 @@ module keyVault '../modules/keyvault.bicep' = {
   }
 }
 
+var appConfigName = 'appcs-sp-${environmentName}-${regionCode}-${unique}'
+
 module appConfig '../modules/appconfig.bicep' = {
   name: 'app-config'
   dependsOn: [webIdentity]
   params: {
-    name: 'appcs-sp-${environmentName}-${regionCode}-${unique}'
+    name: appConfigName
     location: location
     tags: tags
     sku: appConfigSku
     readerIdentityNames: [webIdentityName]
     developerPrincipalId: developerPrincipalId
+  }
+}
+
+module web '../modules/web.bicep' = {
+  name: 'web'
+  dependsOn: [webIdentity, keyVault, appConfig, monitoring] // looked up by name inside the module
+  params: {
+    location: location
+    tags: tags
+    planName: 'asp-studiopass-${suffix}'
+    webName: 'app-studiopass-web-${suffix}'
+    planSku: webPlanSku
+    identityName: webIdentityName
+    appConfigName: appConfigName
+    keyVaultName: keyVaultName
+    appInsightsName: 'appi-studiopass-${suffix}'
+    workspaceName: 'log-studiopass-${suffix}'
   }
 }
 
@@ -83,3 +105,5 @@ output keyVaultName string = keyVault.outputs.name
 output keyVaultUri string = keyVault.outputs.uri
 output appConfigName string = appConfig.outputs.name
 output appConfigEndpoint string = appConfig.outputs.endpoint
+output webName string = web.outputs.name
+output webHostName string = web.outputs.hostName

@@ -489,3 +489,6 @@ $RECYCLE.BIN/
 
 # Playwright MCP screenshots and logs
 .playwright-mcp/
+
+# Build artifacts of scripts/app-package.sh
+out/
